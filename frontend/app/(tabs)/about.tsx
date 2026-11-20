@@ -37,7 +37,7 @@ export default function About() {
   const styles = useStyles();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
-  const appName = Constants.expoConfig?.name ?? "DermaLens AI";
+  const appName = Constants.expoConfig?.name ?? "AI Dermatologist";
   const appVersion = Constants.expoConfig?.version ?? "";
   const router = useRouter();
   const { available: billingAvailable, isSubscribed, status, activePlan, freeLeft } = useSubscription();

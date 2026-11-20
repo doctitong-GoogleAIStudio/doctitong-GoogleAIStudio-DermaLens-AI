@@ -98,3 +98,10 @@ signing.properties
 keystore.properties
 *.keystore.txt
 *upload-cert*.pem
+
+# Signing material the release scripts expect in their working directory
+*.p12
+*.pfx
+pw.txt
+signer-key.pem
+signer-cert.pem

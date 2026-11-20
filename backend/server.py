@@ -57,7 +57,7 @@ FREE_ANALYSES = int(os.getenv("FREE_ANALYSES", "1"))
 
 EMAIL_BASE_URL = "https://integrations.emergentagent.com"
 EMAIL_KEY = os.environ.get("EMERGENT_EMAIL_KEY", "")
-EMAIL_FROM_NAME = os.environ.get("EMAIL_FROM_NAME", "DermaLens AI")
+EMAIL_FROM_NAME = os.environ.get("EMAIL_FROM_NAME", "AI Dermatologist")
 ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "")
 # Must stay in sync with ACTIVATION_SECRET in frontend/src/device.ts.
 # The fallback guarantees the offline generator keeps producing valid keys even if
@@ -643,7 +643,7 @@ async def report_pdf(data: ReportIn, current_user: PublicUser = Depends(get_curr
     if result.err:
         raise HTTPException(status_code=500, detail="Could not render the PDF report.")
 
-    name = re.sub(r"[^A-Za-z0-9._-]", "-", data.filename or "DermaLens-Report.pdf")
+    name = re.sub(r"[^A-Za-z0-9._-]", "-", data.filename or "AiDerma-Report.pdf")
     if not name.lower().endswith(".pdf"):
         name = f"{name}.pdf"
 
@@ -967,7 +967,7 @@ async def verify_subscription(data: SubscriptionVerifyIn, current_user: PublicUs
 ACTIVATION_TOOL_HTML = """<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>DermaLens AI \u2014 Offline Activation Generator</title>
+<title>AI Dermatologist \u2014 Offline Activation Generator</title>
 <style>
   :root{--bg:#101412;--card:#181D1A;--fg:#E6EFEB;--muted:#8E9E96;--brand:#5C947A;--border:#2B3831}
   *{box-sizing:border-box}
@@ -1158,7 +1158,7 @@ ACTIVATION_TOOL_HTML = """<!DOCTYPE html>
     var csv=rows.map(function(r){return r.map(function(c){return '"'+String(c).replace(/"/g,'""')+'"';}).join(',');}).join('\\n');
     var a=document.createElement('a');
     a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv);
-    a.download='dermalens-activation-log.csv';
+    a.download='aiderma-activation-log.csv';
     document.body.appendChild(a);a.click();document.body.removeChild(a);
     toast('CSV downloaded');
   };
@@ -1187,7 +1187,7 @@ async def activation_tool():
 # ---------------------------------------------------------------------------
 @api_router.get("/")
 async def root():
-    return {"message": "DermaLens AI API"}
+    return {"message": "AI Dermatologist API"}
 
 
 app.include_router(api_router)

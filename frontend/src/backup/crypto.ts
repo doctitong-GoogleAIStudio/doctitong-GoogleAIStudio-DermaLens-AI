@@ -10,6 +10,8 @@ import * as Crypto from "expo-crypto";
  * payload (authenticated, so a tampered or wrong-password file is rejected).
  */
 
+// On-disk format tag, NOT branding: it is written into every backup file and compared
+// on restore, so renaming it would make existing backups unreadable. Leave it alone.
 export const BACKUP_FORMAT = "dermalens-backup";
 export const BACKUP_VERSION = 1;
 const KDF_ITERATIONS = 60_000;
@@ -100,7 +102,7 @@ export async function sealBackup(plaintext: string, password: string, scans: num
   const envelope: BackupEnvelope = {
     format: BACKUP_FORMAT,
     version: BACKUP_VERSION,
-    app: "DermaLens AI",
+    app: "AI Dermatologist",
     createdAt: new Date().toISOString(),
     scans,
     kdf: { name: "pbkdf2-sha256", iterations: KDF_ITERATIONS, salt: saltHex },
@@ -116,10 +118,10 @@ export async function openBackup(fileText: string, password: string): Promise<st
   try {
     envelope = JSON.parse(fileText);
   } catch {
-    throw new Error("That file is not a DermaLens backup.");
+    throw new Error("That file is not an AI Dermatologist backup.");
   }
   if (envelope?.format !== BACKUP_FORMAT || !envelope?.payload || !envelope?.nonce) {
-    throw new Error("That file is not a DermaLens backup.");
+    throw new Error("That file is not an AI Dermatologist backup.");
   }
   if (envelope.version > BACKUP_VERSION) {
     throw new Error("This backup was made by a newer version of the app. Please update first.");

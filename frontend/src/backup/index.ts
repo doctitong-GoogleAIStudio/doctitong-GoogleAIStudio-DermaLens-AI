@@ -69,7 +69,7 @@ export async function exportBackup(password: string, onProgress?: Progress): Pro
   const payload: BackupPayload = { items: out, photos };
   const fileText = await sealBackup(JSON.stringify(payload), password, items.length);
 
-  const fileName = `dermalens-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  const fileName = `aiderma-backup-${new Date().toISOString().slice(0, 10)}.json`;
   onProgress?.({ step: "Saving file", done: items.length, total: items.length });
   await saveAndShare(fileName, fileText);
 

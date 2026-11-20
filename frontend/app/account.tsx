@@ -15,10 +15,10 @@ const PLAY_SUBSCRIPTIONS_URL = "https://play.google.com/store/account/subscripti
 
 const DELETE_CONFIRM_TITLE = "Delete your account?";
 const DELETE_CONFIRM_MESSAGE =
-  "Are you sure you want to permanently delete your DermaLens AI account? Your account and associated personal data will be deleted, subject to any information that must be retained for legal, security, billing, fraud-prevention, or regulatory purposes.";
+  "Are you sure you want to permanently delete your AI Dermatologist account? Your account and associated personal data will be deleted, subject to any information that must be retained for legal, security, billing, fraud-prevention, or regulatory purposes.";
 
 const SUBSCRIPTION_WARNING =
-  "You still have a Google Play subscription for DermaLens AI. Deleting your account does NOT cancel it — Google Play will keep billing you until you cancel it there.";
+  "You still have a Google Play subscription for AI Dermatologist. Deleting your account does NOT cancel it — Google Play will keep billing you until you cancel it there.";
 
 /** Native multi-button Alert, window.confirm on web (react-native-web has no Alert UI). */
 function confirmDialog(title: string, message: string, confirmLabel: string): Promise<boolean> {
@@ -108,8 +108,8 @@ export default function AccountAndSubscription() {
       notify(
         "Account deleted",
         hasLiveSubscription
-          ? "Your DermaLens AI account and data have been deleted and you are signed out. Remember to cancel your subscription in Google Play — it is not cancelled automatically."
-          : "Your DermaLens AI account and the data on this phone have been deleted. You are now signed out.",
+          ? "Your AI Dermatologist account and data have been deleted and you are signed out. Remember to cancel your subscription in Google Play — it is not cancelled automatically."
+          : "Your AI Dermatologist account and the data on this phone have been deleted. You are now signed out.",
       );
     } catch (e: any) {
       setError(e?.message ?? "Your account could not be deleted. Please try again.");
@@ -230,7 +230,7 @@ export default function AccountAndSubscription() {
           <Text style={styles.groupLabel}>Cancel Subscription</Text>
           <View style={styles.card} testID="account-cancel">
             <Text style={styles.cardText}>
-              DermaLens AI subscriptions are managed by Google Play. Cancelling stops future renewal but does not
+              AI Dermatologist subscriptions are managed by Google Play. Cancelling stops future renewal but does not
               normally remove access until the end of the current paid or trial entitlement period.
             </Text>
             <Button
@@ -250,7 +250,7 @@ export default function AccountAndSubscription() {
               <Text style={styles.cardTitle}>This cannot be undone</Text>
             </View>
             <Text style={styles.cardText}>
-              Deleting your account permanently removes your DermaLens AI account and personal data from our servers,
+              Deleting your account permanently removes your AI Dermatologist account and personal data from our servers,
               and deletes your scan history, photos, notes and reports from this phone. Records that must be kept for
               legal, security, billing, fraud-prevention or regulatory purposes are retained or de-identified as
               described in the Privacy Policy.

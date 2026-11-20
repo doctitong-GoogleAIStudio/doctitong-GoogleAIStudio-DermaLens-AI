@@ -12,7 +12,7 @@ export async function saveAndShare(fileName: string, text: string): Promise<stri
   if (await Sharing.isAvailableAsync()) {
     await Sharing.shareAsync(uri, {
       mimeType: "application/json",
-      dialogTitle: "Save your DermaLens backup",
+      dialogTitle: "Save your AI Dermatologist backup",
       UTI: "public.json",
     });
   }

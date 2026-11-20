@@ -10,7 +10,7 @@ Tests (run against the live preview backend, like the other iteration suites):
    same server-side effects; unknown email -> 404; wrong password -> 401.
 4. POST /api/account-deletion/request -> 202 for both existing and unknown addresses.
 5. GET /api/account-deletion and GET /api/privacy-policy return HTML that names
-   DermaLens AI + aivicventures and no old branding.
+   AI Dermatologist + aivicventures and no old branding.
 6. POST /api/billing/subscription returns {configured:false} when no service account is set
    (or a well-formed summary when it is) and 401 without a token.
 """
@@ -134,21 +134,21 @@ class TestPublicPages:
     def test_account_deletion_page(self):
         r = requests.get(f"{API}/account-deletion")
         assert r.status_code == 200 and "text/html" in r.headers["content-type"]
-        assert "DermaLens AI" in r.text and "aivicventures" in r.text
+        assert "AI Dermatologist" in r.text and "aivicventures" in r.text
         assert "Delete My Account and Data" in r.text
         assert "play.google.com/store/account/subscriptions" in r.text
-        assert "AI Dermatologist" not in r.text and "Cavalida" not in r.text
+        assert "DermaLens" not in r.text and "Cavalida" not in r.text
 
     def test_privacy_policy_page(self):
         r = requests.get(f"{API}/privacy-policy")
         assert r.status_code == 200 and "text/html" in r.headers["content-type"]
-        for needle in ("DermaLens AI", "aivicventures", "Retention", "Google Play", "account-deletion"):
+        for needle in ("AI Dermatologist", "aivicventures", "Retention", "Google Play", "account-deletion"):
             assert needle in r.text, needle
-        assert "AI Dermatologist" not in r.text and "Cavalida" not in r.text
+        assert "DermaLens" not in r.text and "Cavalida" not in r.text
         assert "{{" not in r.text  # every placeholder substituted
 
     def test_root_branding(self):
-        assert requests.get(f"{API}/").json()["message"] == "DermaLens AI API"
+        assert requests.get(f"{API}/").json()["message"] == "AI Dermatologist API"
 
 
 class TestSubscriptionVerification:

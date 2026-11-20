@@ -1,4 +1,4 @@
-"""Backend API tests for the DermaLens AI app."""
+"""Backend API tests for the AI Dermatologist app."""
 import base64
 import hashlib
 import hmac

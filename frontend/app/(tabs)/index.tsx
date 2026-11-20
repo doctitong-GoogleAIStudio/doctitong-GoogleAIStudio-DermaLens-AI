@@ -56,7 +56,7 @@ export default function Home() {
     <View style={styles.root}>
       <View style={[styles.header, { paddingTop: insets.top + spacing.md }]}>
         <View>
-          <Text style={styles.brand}>DermaLens AI</Text>
+          <Text style={styles.brand}>AI Dermatologist</Text>
           <Text style={styles.hi} numberOfLines={1}>
             {user ? `Hi, ${user.full_name.split(" ")[0]}` : "AI Skin Lesion Analysis"}
           </Text>

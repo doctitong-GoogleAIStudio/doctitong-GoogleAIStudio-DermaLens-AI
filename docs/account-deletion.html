@@ -1,11 +1,11 @@
 <!DOCTYPE html>
 <!-- Standalone copy of GET /api/account-deletion for static hosting (GitHub Pages, Netlify, ...).
      Before publishing: replace every "https://YOUR-BACKEND-URL" with the public https origin of the
-     DermaLens AI backend, and set the support address in the footer. The backend-served version at
+     AI Dermatologist backend, and set the support address in the footer. The backend-served version at
      /api/account-deletion needs none of this and is the recommended URL for Google Play Console. -->
 <html lang="en"><head><meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>Delete your DermaLens AI account</title>
+<title>Delete your AI Dermatologist account</title>
 <style>
   :root{--bg:#F6F8F7;--card:#FFFFFF;--fg:#111814;--muted:#5C7066;--brand:#3B6955;--brand-soft:#E4EFE9;
         --border:#E3EBE7;--danger:#B83A4B;--danger-soft:#FBEBED;--warn:#A67C00;--warn-soft:#FFF7E0}
@@ -47,11 +47,11 @@
 </style></head>
 <body><main>
   <header>
-    <div class="logo">D</div>
-    <div><h1>Delete your DermaLens AI account</h1><p class="dev">DermaLens AI &middot; Developer: aivicventures</p></div>
+    <div class="logo">A</div>
+    <div><h1>Delete your AI Dermatologist account</h1><p class="dev">AI Dermatologist &middot; Developer: aivicventures</p></div>
   </header>
 
-  <p>Use this page to permanently delete your <strong>DermaLens AI</strong> account and the personal data
+  <p>Use this page to permanently delete your <strong>AI Dermatologist</strong> account and the personal data
   associated with it. You do not need the app installed.</p>
 
   <div class="card">
@@ -69,21 +69,21 @@
     Full details are in our <a href="https://YOUR-BACKEND-URL/api/privacy-policy">Privacy Policy</a>.</p>
   </div>
 
-  <div class="note"><strong>Google Play subscription.</strong> Deleting your account does <u>not</u> cancel a DermaLens AI
+  <div class="note"><strong>Google Play subscription.</strong> Deleting your account does <u>not</u> cancel a AI Dermatologist
   subscription. Subscriptions are billed and managed by Google Play. Cancel it first in
   <a href="https://play.google.com/store/account/subscriptions" target="_blank" rel="noopener">Google Play &rarr; Payments &amp; subscriptions &rarr; Subscriptions</a>,
   otherwise Google will keep charging you until you do.</div>
 
   <div class="card">
     <h2 style="margin-top:0">Delete now with your email and password</h2>
-    <p>Enter the email address and password you use to sign in to DermaLens AI. Deletion is immediate and cannot be undone.</p>
+    <p>Enter the email address and password you use to sign in to AI Dermatologist. Deletion is immediate and cannot be undone.</p>
     <form id="deleteForm" autocomplete="off">
       <label for="email">Email address</label>
       <input id="email" type="email" required autocomplete="username" placeholder="you@example.com"/>
       <label for="password">Password</label>
-      <input id="password" type="password" required autocomplete="current-password" placeholder="Your DermaLens AI password"/>
+      <input id="password" type="password" required autocomplete="current-password" placeholder="Your AI Dermatologist password"/>
       <label class="check"><input id="ack" type="checkbox" required/>
-        <span>I understand this permanently deletes my DermaLens AI account and associated personal data, and that any
+        <span>I understand this permanently deletes my AI Dermatologist account and associated personal data, and that any
         Google Play subscription must be cancelled separately.</span></label>
       <button class="btn-danger" id="deleteBtn" type="submit" disabled>Delete My Account and Data</button>
       <div class="msg" id="deleteMsg"></div>
@@ -106,7 +106,7 @@
     </details>
   </div>
 
-  <footer>DermaLens AI is developed by aivicventures. Questions: <a href="mailto:the support address on our Google Play listing">the support address on our Google Play listing</a><br/>
+  <footer>AI Dermatologist is developed by aivicventures. Questions: <a href="mailto:the support address on our Google Play listing">the support address on our Google Play listing</a><br/>
   <a href="https://YOUR-BACKEND-URL/api/privacy-policy">Privacy Policy</a></footer>
 </main>
 <script>
@@ -125,7 +125,7 @@
     ev.preventDefault();
     var msg = document.getElementById("deleteMsg");
     if (!ack.checked) { show(msg, false, "Please tick the confirmation box first."); return; }
-    if (!confirm("Are you sure you want to permanently delete your DermaLens AI account? Your account and associated personal data will be deleted, subject to any information that must be retained for legal, security, billing, fraud-prevention, or regulatory purposes.")) return;
+    if (!confirm("Are you sure you want to permanently delete your AI Dermatologist account? Your account and associated personal data will be deleted, subject to any information that must be retained for legal, security, billing, fraud-prevention, or regulatory purposes.")) return;
     btn.disabled = true; btn.textContent = "Deleting…";
     try {
       var r = await post("/api/account-deletion", {
@@ -133,17 +133,17 @@
         password: document.getElementById("password").value
       });
       if (r.status === 200) {
-        show(msg, true, "Your DermaLens AI account and associated personal data have been deleted. If you have a Google Play subscription, remember to cancel it in Google Play.");
+        show(msg, true, "Your AI Dermatologist account and associated personal data have been deleted. If you have a Google Play subscription, remember to cancel it in Google Play.");
         document.getElementById("password").value = "";
       } else if (r.status === 401) {
         show(msg, false, "The email or password is incorrect. If you cannot sign in, use “Request deletion instead” below.");
       } else if (r.status === 404) {
-        show(msg, false, "No DermaLens AI account exists for that email address. If your scans are on your phone, uninstalling the app removes them.");
+        show(msg, false, "No AI Dermatologist account exists for that email address. If your scans are on your phone, uninstalling the app removes them.");
       } else {
         show(msg, false, (r.json && r.json.detail) || "Something went wrong. Please try again later.");
       }
     } catch (e) {
-      show(msg, false, "Could not reach the DermaLens AI server. Check your connection and try again.");
+      show(msg, false, "Could not reach the AI Dermatologist server. Check your connection and try again.");
     } finally { btn.disabled = !ack.checked; btn.textContent = "Delete My Account and Data"; }
   });
 
@@ -158,7 +158,7 @@
       if (r.status === 202) show(msg, true, "Your deletion request has been received. We will process it within 30 days.");
       else show(msg, false, (r.json && r.json.detail) || "The request could not be submitted. Please try again later.");
     } catch (e) {
-      show(msg, false, "Could not reach the DermaLens AI server. Check your connection and try again.");
+      show(msg, false, "Could not reach the AI Dermatologist server. Check your connection and try again.");
     }
   });
 })();

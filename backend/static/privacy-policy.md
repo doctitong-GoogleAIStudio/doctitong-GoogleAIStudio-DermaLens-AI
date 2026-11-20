@@ -1,11 +1,11 @@
 - **Effective date:** 16 September 2026
-- **App:** DermaLens AI (Android, distributed on Google Play)
+- **App:** AI Dermatologist (Android, distributed on Google Play)
 - **Developer / data controller:** aivicventures
 - **Contact:** {{SUPPORT_EMAIL}}
 
-DermaLens AI ("the app", "we", "us") lets you photograph a skin lesion and receive a preliminary, AI-generated analysis. This policy explains what information the app handles, where it is kept, for how long, how to delete it, and how subscriptions are managed.
+AI Dermatologist ("the app", "we", "us") lets you photograph a skin lesion and receive a preliminary, AI-generated analysis. This policy explains what information the app handles, where it is kept, for how long, how to delete it, and how subscriptions are managed.
 
-> **DermaLens AI is not a medical device and does not provide medical advice, diagnosis or treatment.** Always consult a qualified health professional.
+> **AI Dermatologist is not a medical device and does not provide medical advice, diagnosis or treatment.** Always consult a qualified health professional.
 
 ## 1. Information we collect
 
@@ -64,12 +64,12 @@ Deletion is permanent. What is retained afterwards is limited to the items liste
 
 ## 6. Subscriptions and cancellation
 
-DermaLens AI Premium is a paid subscription sold through Google Play Billing. Google Play is the source of truth for whether a subscription is active, in a free trial, cancelled-but-still-active, in a billing grace period, on account hold, paused, expired or restored.
+AI Dermatologist Premium is a paid subscription sold through Google Play Billing. Google Play is the source of truth for whether a subscription is active, in a free trial, cancelled-but-still-active, in a billing grace period, on account hold, paused, expired or restored.
 
-- **To cancel:** open Google Play → *Payments & subscriptions* → *Subscriptions* → DermaLens AI → *Cancel subscription*, or use **Manage Google Play Subscription** inside the app, which opens the same page.
+- **To cancel:** open Google Play → *Payments & subscriptions* → *Subscriptions* → AI Dermatologist → *Cancel subscription*, or use **Manage Google Play Subscription** inside the app, which opens the same page.
 - Cancelling stops future renewals. It does not normally remove access until the end of the current paid or trial period.
 - Refunds are handled by Google Play under Google's refund policy.
-- **Deleting your DermaLens AI account does not cancel the subscription.** If you delete your account while a subscription is active, Google Play will continue to bill you until you cancel it in Google Play.
+- **Deleting your AI Dermatologist account does not cancel the subscription.** If you delete your account while a subscription is active, Google Play will continue to bill you until you cancel it in Google Play.
 
 ## 7. Security
 
@@ -81,7 +81,7 @@ Depending on where you live you may have the right to access, correct, export, r
 
 ## 9. Children
 
-DermaLens AI is not directed at children under 13 (or the higher minimum age in your country) and we do not knowingly collect personal information from them. If you believe a child has created an account, contact us and we will delete it.
+AI Dermatologist is not directed at children under 13 (or the higher minimum age in your country) and we do not knowingly collect personal information from them. If you believe a child has created an account, contact us and we will delete it.
 
 ## 10. International transfers
 
