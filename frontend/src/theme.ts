@@ -95,13 +95,21 @@ export const fonts = {
   monoBold: "SpaceGrotesk-Bold",
 } as const;
 
+// React Native's ColorSchemeName also includes "unspecified", which is how the
+// platform spells "follow the system setting". Narrow it to the two schemes we
+// actually have tokens for.
+function isColorScheme(value: unknown): value is ColorScheme {
+  return value === "light" || value === "dark";
+}
+
+// Pass null to hand control back to the system appearance.
 export function setColorScheme(scheme: ColorScheme | null) {
-  Appearance.setColorScheme?.(scheme);
+  Appearance.setColorScheme?.(scheme ?? "unspecified");
 }
 
 export function useTheme(): { scheme: ColorScheme; colors: ThemeColors } {
   const system = useColorScheme();
-  const scheme: ColorScheme = system && themes[system] ? system : defaultScheme;
+  const scheme: ColorScheme = isColorScheme(system) && themes[system] ? system : defaultScheme;
   return { scheme, colors: themes[scheme] ?? themes.light };
 }
 
