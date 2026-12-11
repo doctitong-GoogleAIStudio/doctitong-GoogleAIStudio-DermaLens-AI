@@ -99,6 +99,50 @@ class TestInAppDeletion:
 
         db.activated_devices.delete_one({"device_id": "TEST-DEL-0001"})
 
+    def test_cleans_the_credit_pack_collections(self, db):
+        """The credit-pack migration added three user-keyed collections that
+        deletion originally missed, stranding rows behind deleted accounts.
+
+        credit_purchases is the subtle one: its unique purchase_token is what
+        stops one Play purchase being credited twice, so the row must be KEPT
+        and de-identified. Deleting it would let someone delete their account,
+        register again, and re-redeem every purchase they ever made.
+        """
+        from bson import ObjectId
+        from datetime import datetime, timezone
+
+        email, token, user_id = _signup("billingrows")
+        now = datetime.now(timezone.utc)
+        purchase_token = f"TEST-tok-{int(time.time() * 1000)}"
+
+        db.credit_balances.insert_one({"user_id": user_id, "balance": 7, "updated_at": now})
+        db.credit_purchases.insert_one({
+            "purchase_token": purchase_token, "user_id": user_id, "product_id": "credits_10",
+            "credits": 10, "order_id": None, "verified_at": now, "credited_at": now,
+        })
+        db.email_verifications.insert_one({
+            "user_id": user_id, "token_hash": "deadbeef" * 8,
+            "expires_at": now, "created_at": now,
+        })
+
+        r = requests.post(f"{API}/account/delete", json={"password": PASSWORD}, headers=_auth(token))
+        assert r.status_code == 200, r.text
+        assert db.users.find_one({"_id": ObjectId(user_id)}) is None
+
+        # The balance goes with the account — the app's dialog says credits are lost.
+        assert db.credit_balances.count_documents({"user_id": user_id}) == 0
+        # A pending verification token must not outlive the account it verifies.
+        assert db.email_verifications.count_documents({"user_id": user_id}) == 0
+
+        # Kept, de-identified, token intact: the replay guard still works.
+        row = db.credit_purchases.find_one({"purchase_token": purchase_token})
+        assert row is not None, "credit_purchases row was deleted — replay guard lost"
+        assert row["user_id"] is None
+        assert row["deleted_user"] is True
+        assert row["credits"] == 10
+
+        db.credit_purchases.delete_one({"purchase_token": purchase_token})
+
 
 class TestWebPageDeletion:
     def test_unknown_email_404(self):

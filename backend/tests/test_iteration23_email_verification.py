@@ -9,8 +9,8 @@ Runs against the live backend like the other iteration suites.
    short-circuits without issuing a token; a fresh link replaces the previous
    one so only ever one is live.
 3. GET /auth/verify-email: missing, unknown, expired and replayed tokens are all
-   refused with an HTML page and change nothing; a good token confirms the
-   address once and is then consumed.
+   refused with 400 and an HTML page, and change nothing; a good token confirms
+   the address once, answers 200, and is then consumed.
 4. The /api/analyze gate refuses an unconfirmed account with 403 and
    X-Error-Code: email_not_verified, which is what the app branches on (403
    alone is ambiguous -- an unactivated device gets one too).
@@ -202,18 +202,21 @@ class TestResendVerification:
 
 
 class TestVerifyEmailLink:
-    """GET /auth/verify-email is opened in a browser, so every outcome is an HTML
-    page with 200 rather than an API error code."""
+    """GET /auth/verify-email is opened in a browser, so every outcome is a
+    readable HTML page -- but the status code still distinguishes them:
+    _verify_result_page answers 200 when it confirmed and 400 when it refused."""
 
     def test_missing_token(self):
         r = requests.get(f"{API}/auth/verify-email", timeout=30)
-        assert r.status_code == 200 and "text/html" in r.headers["content-type"]
+        assert r.status_code == 400, r.status_code
+        assert "text/html" in r.headers["content-type"]
         assert "not valid" in r.text.lower()
 
     def test_unknown_token_changes_nothing(self, db):
         _, _, user_id, _ = _signup("badtoken")
         r = requests.get(f"{API}/auth/verify-email", params={"token": "nope-" + "x" * 40}, timeout=30)
-        assert r.status_code == 200 and "not valid" in r.text.lower()
+        assert r.status_code == 400, r.status_code
+        assert "not valid" in r.text.lower()
         assert _is_verified(db, user_id) is False
 
     def test_good_token_confirms_and_is_consumed(self, db):
@@ -222,7 +225,7 @@ class TestVerifyEmailLink:
         _put_token(db, user_id, token)
 
         r = requests.get(f"{API}/auth/verify-email", params={"token": token}, timeout=30)
-        assert r.status_code == 200, r.text
+        assert r.status_code == 200, r.text  # 200 only on success; refusals are 400
         assert "confirmed" in r.text.lower(), r.text[:400]
         assert _is_verified(db, user_id) is True
         # Single use: the row is gone, so the same link cannot be replayed.
@@ -237,7 +240,8 @@ class TestVerifyEmailLink:
             f"{API}/auth/verify-email", params={"token": token}, timeout=30
         ).text.lower()
         again = requests.get(f"{API}/auth/verify-email", params={"token": token}, timeout=30)
-        assert again.status_code == 200 and "not valid" in again.text.lower()
+        assert again.status_code == 400, again.status_code
+        assert "not valid" in again.text.lower()
 
     def test_expired_token_is_refused(self, db):
         _, _, user_id, _ = _signup("expired")
@@ -245,7 +249,8 @@ class TestVerifyEmailLink:
         _put_token(db, user_id, token, hours=-1)
 
         r = requests.get(f"{API}/auth/verify-email", params={"token": token}, timeout=30)
-        assert r.status_code == 200 and "expired" in r.text.lower(), r.text[:400]
+        assert r.status_code == 400, r.status_code
+        assert "expired" in r.text.lower(), r.text[:400]
         assert _is_verified(db, user_id) is False
         # The dead token is cleared out rather than left to be retried.
         assert db.email_verifications.count_documents({"user_id": user_id}) == 0
