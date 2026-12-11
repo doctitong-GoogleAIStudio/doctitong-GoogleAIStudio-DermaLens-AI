@@ -56,11 +56,22 @@ EMAIL_PROVIDER = _detect_provider()
 
 
 def email_enabled() -> bool:
-    """True when a provider is configured well enough to attempt a send."""
+    """True when a provider is configured well enough to attempt a send.
+
+    A host alone is not enough. Setting SMTP_USER without SMTP_PASSWORD is a
+    half-finished configuration -- every send then fails on AUTH -- but it used
+    to report as enabled, so /api/health claimed mail worked and
+    issue_email_verification() wrote a token for a link that could never be
+    delivered. An unauthenticated relay is still supported: it has no SMTP_USER,
+    so this only rejects the case where a username was given and a password
+    was not.
+    """
     if not EMAIL_FROM:
         return False
     if EMAIL_PROVIDER == "smtp":
-        return bool(SMTP_HOST)
+        if not SMTP_HOST:
+            return False
+        return bool(SMTP_PASSWORD) if SMTP_USER else True
     if EMAIL_PROVIDER == "resend":
         return bool(RESEND_API_KEY)
     return False

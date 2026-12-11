@@ -445,7 +445,63 @@ still written to `account_deletion_requests`, where you can read them with
 `mongosh`. `ADMIN_EMAIL` accepts a comma-separated list.
 
 `/api/health` reports the active provider, so you can confirm config without
-sending anything.
+sending anything. It reports `enabled: false` when a username is set but the
+password is not, because that configuration fails on AUTH for every send — so a
+green `enabled: true` means the credentials are at least complete, not that they
+are correct.
+
+### The sender has to be a real mailbox
+
+SMTP authenticates as a **mailbox**, not as a domain and not as your hosting
+account. On shared hosting the control-panel login (often a Gmail address) is
+not a mailbox and cannot be used here — a mailbox has to exist on the sending
+domain, and `SMTP_USER` has to be its full address. If it does not exist, auth
+fails with `535 5.7.8 Authentication failed`, which looks exactly like a wrong
+password and sends you hunting for the wrong thing.
+
+Check before you debug the password. Ask the domain's own inbound server whether
+the address is deliverable — this sends no mail:
+
+```bash
+python3 - <<'PY'
+import smtplib
+s = smtplib.SMTP("mx1.example-host.com", 25, timeout=20)   # the domain's MX
+s.ehlo("example.com"); s.mail("postmaster@example.com")
+for a in ("noreply@example.com", "definitely-not-real-xyz9@example.com"):
+    code, _ = s.rcpt(a)
+    print(a, code, "EXISTS" if code in (250, 251) else "does not exist")
+s.quit()
+PY
+```
+
+Probe a deliberately fake address too: a catch-all server accepts everything, so
+without that control the result means nothing. Most hosts also require
+`EMAIL_FROM` to match the authenticated mailbox, so change both together.
+
+### Deliverability is a separate problem
+
+Authentication getting a message accepted by your provider is not the same as an
+inbox accepting it. Before relying on confirmation links, check all three:
+
+| Record | Where | Why |
+|---|---|---|
+| **SPF** | `TXT` at the domain apex | Authorises the host's outbound relays. Shared hosts usually give you an `include:` — use theirs rather than listing IPs. |
+| **DKIM** | selector `CNAME`s or `TXT` | Signs the message. Enable it in the host's control panel; it publishes the keys. **Do not hand-write the record** — a wrong key is worse than none, because receivers see a hard failure instead of a neutral absence. |
+| **DMARC** | `TXT` at `_dmarc.<domain>` | Tells receivers what to do on failure, and `rua=` gets you reports. |
+
+A new domain with SPF alone and no DKIM lands in spam at Gmail routinely, and a
+forwarded message breaks SPF with nothing left to authenticate against. Start
+DMARC at `p=none` with a `rua=` address, read the reports, and only then
+tighten — going to `p=quarantine` before DKIM signs will quarantine your own
+confirmation emails:
+
+```
+_dmarc.example.com  TXT  "v=DMARC1; p=none; rua=mailto:you@example.com; fo=1"
+```
+
+Enable DKIM *before* sending the first real confirmation email. Otherwise the
+first failure is ambiguous and you end up debugging authentication and
+deliverability at the same time.
 
 ---
 
