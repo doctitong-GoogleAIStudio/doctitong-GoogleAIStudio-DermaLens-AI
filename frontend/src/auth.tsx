@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
+import { AppState } from "react-native";
 
 import {
   localDeleteAccount,
@@ -11,11 +12,15 @@ import {
 } from "@/src/localAuth";
 import {
   OfflineError,
+  type ResendOutcome,
   clearToken,
+  resendVerification,
   serverDeleteAccount,
   serverEmailExists,
   serverLogin,
+  serverMe,
   serverSignUp,
+  serverUsage,
   setToken,
   tokenIsValid,
 } from "@/src/api";
@@ -37,6 +42,30 @@ interface AuthContextValue {
    * this phone, then signs out. Re-authenticates with the password first.
    */
   deleteAccount: (password: string) => Promise<void>;
+
+  // --- Email verification -------------------------------------------------
+  // The backend verifies by emailing a link, so the person leaves the app to
+  // confirm and comes back. The app's job is to explain that, offer a fresh
+  // email, and notice when it has been done.
+  /**
+   * Whether the server considers this address confirmed. `null` means not
+   * known — offline, or no server account yet. Never treat null as unverified:
+   * prompting someone who is merely offline is worse than staying quiet.
+   */
+  emailVerified: boolean | null;
+  /** True only when the server says it will refuse analyses until confirmed. */
+  verificationRequired: boolean;
+  /** True when there is something the user actually needs to act on. */
+  needsEmailVerification: boolean;
+  /**
+   * Re-reads verification state from the server. Cheap and safe to call often.
+   * Resolves to what the server said — `null` when it could not be reached — so
+   * a caller that just asked can report the answer without re-reading state
+   * that has not re-rendered yet.
+   */
+  refreshVerification: () => Promise<boolean | null>;
+  /** Sends a fresh confirmation link. Throws OfflineError when unreachable. */
+  resendVerificationEmail: () => Promise<ResendOutcome>;
 }
 
 const WRONG_PASSWORD_ON_SERVER =
@@ -49,6 +78,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [ready, setReady] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [needsReconnect, setNeedsReconnect] = useState(false);
+  const [emailVerified, setEmailVerified] = useState<boolean | null>(null);
+  const [verificationRequired, setVerificationRequired] = useState(false);
+
+  /**
+   * Reads both halves of the question: whether this address is confirmed
+   * (/auth/me) and whether the server actually enforces it (/billing/usage,
+   * which already reports the flag). Either call returning null means we could
+   * not find out, so the previous answer is kept rather than guessing.
+   */
+  const refreshVerification = useCallback(async (): Promise<boolean | null> => {
+    const [me, usage] = await Promise.all([serverMe(), serverUsage()]);
+    if (usage) setVerificationRequired(usage.emailVerificationRequired);
+    if (!me) return null;
+    setEmailVerified(me.emailVerified);
+    return me.emailVerified;
+  }, []);
 
   useEffect(() => {
     (async () => {
@@ -59,10 +104,38 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         session = null;
       }
       setUser(session);
-      if (session) setNeedsReconnect(!(await tokenIsValid()));
+      if (session) {
+        const valid = await tokenIsValid();
+        setNeedsReconnect(!valid);
+        if (valid) await refreshVerification();
+      }
       setReady(true);
     })();
-  }, []);
+  }, [refreshVerification]);
+
+  // The link is opened outside the app, so coming back is exactly when the
+  // answer is most likely to have changed.
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state === "active" && user && !needsReconnect) void refreshVerification();
+    });
+    return () => sub.remove();
+  }, [user, needsReconnect, refreshVerification]);
+
+  /**
+   * Called on every path that has just obtained a working token. `verified`
+   * comes straight from the login/signup response when the server sent it, so
+   * the prompt is right immediately; the refresh then fills in whether the
+   * server enforces verification at all.
+   */
+  const adoptSession = useCallback(
+    (verified?: boolean) => {
+      setNeedsReconnect(false);
+      if (typeof verified === "boolean") setEmailVerified(verified);
+      void refreshVerification();
+    },
+    [refreshVerification],
+  );
 
   /**
    * Signs in against the backend first, so accounts created on the server or
@@ -75,7 +148,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (res.status === 200 && res.token) {
         await setToken(res.token);
         setUser(await localUpsertAccount(res.fullName ?? "", email, password));
-        setNeedsReconnect(false);
+        adoptSession(res.emailVerified);
         return;
       }
 
@@ -91,7 +164,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (signup.token) {
         await setToken(signup.token);
         setUser(await localUpsertAccount(local.full_name, email, password));
-        setNeedsReconnect(false);
+        adoptSession(signup.emailVerified);
         return;
       }
       if (signup.status === 409) throw new Error(WRONG_PASSWORD_ON_SERVER);
@@ -102,7 +175,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(await localSignIn(email, password));
       setNeedsReconnect(true);
     }
-  }, []);
+  }, [adoptSession]);
 
   const signUp = useCallback(async (fullName: string, email: string, password: string) => {
     const account = await localSignUp(fullName, email, password);
@@ -111,14 +184,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const res = await serverSignUp(fullName, account.email, password);
       if (res.token) {
         await setToken(res.token);
-        setNeedsReconnect(false);
+        adoptSession(res.emailVerified);
         return;
       }
       if (res.status === 409) {
         const login = await serverLogin(account.email, password);
         if (login.token) {
           await setToken(login.token);
-          setNeedsReconnect(false);
+          adoptSession(login.emailVerified);
           return;
         }
       }
@@ -126,7 +199,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch {
       setNeedsReconnect(true); // offline
     }
-  }, []);
+  }, [adoptSession]);
 
   const reconnect = useCallback(
     async (password: string) => {
@@ -136,7 +209,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         if (res.status === 200 && res.token) {
           await setToken(res.token);
           setUser(await localUpsertAccount(res.fullName ?? user.full_name, user.email, password));
-          setNeedsReconnect(false);
+          adoptSession(res.emailVerified);
           return;
         }
 
@@ -146,7 +219,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const signup = await serverSignUp(local.full_name, user.email, password);
         if (signup.token) {
           await setToken(signup.token);
-          setNeedsReconnect(false);
+          adoptSession(signup.emailVerified);
           return;
         }
         if (signup.status === 409) throw new Error(WRONG_PASSWORD_ON_SERVER);
@@ -158,13 +231,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         throw e;
       }
     },
-    [user],
+    [user, adoptSession],
   );
 
   const signOut = useCallback(async () => {
     await localSignOut();
     await clearToken();
     setNeedsReconnect(false);
+    setEmailVerified(null);
     setUser(null);
   }, []);
 
@@ -198,13 +272,42 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       await clearUserData();
       await localDeleteAccount(user.email);
       setNeedsReconnect(false);
+      setEmailVerified(null);
       setUser(null);
     },
     [user],
   );
 
+  const resendVerificationEmail = useCallback(async (): Promise<ResendOutcome> => {
+    const outcome = await resendVerification();
+    // The server only tells us this when it checked the account, so believe it
+    // and clear the prompt without waiting for the next refresh.
+    if (outcome === "already_verified") setEmailVerified(true);
+    return outcome;
+  }, []);
+
+  // Only prompt when the server both enforces verification AND has told us this
+  // address is unconfirmed. `null` (offline / unknown) deliberately stays quiet.
+  const needsEmailVerification = verificationRequired && emailVerified === false;
+
   return (
-    <AuthContext.Provider value={{ ready, user, needsReconnect, signIn, signUp, reconnect, signOut, deleteAccount }}>
+    <AuthContext.Provider
+      value={{
+        ready,
+        user,
+        needsReconnect,
+        signIn,
+        signUp,
+        reconnect,
+        signOut,
+        deleteAccount,
+        emailVerified,
+        verificationRequired,
+        needsEmailVerification,
+        refreshVerification,
+        resendVerificationEmail,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

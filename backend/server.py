@@ -168,6 +168,11 @@ class PublicUser(BaseModel):
     id: str
     full_name: str
     email: EmailStr
+    # The app needs this to know whether to show its "confirm your email"
+    # prompt. Accounts predating verification have no such field, so True
+    # grandfathers them in -- the same default every other read of the flag
+    # uses (see /auth/resend-verification and the analyze gate).
+    email_verified: bool = True
 
 
 class TokenOut(BaseModel):
@@ -244,7 +249,12 @@ def create_access_token(user_id: str) -> str:
 
 
 def public_user(doc: dict) -> PublicUser:
-    return PublicUser(id=str(doc["_id"]), full_name=doc["full_name"], email=doc["email"])
+    return PublicUser(
+        id=str(doc["_id"]),
+        full_name=doc["full_name"],
+        email=doc["email"],
+        email_verified=bool(doc.get("email_verified", True)),
+    )
 
 
 async def get_current_user(token: str = Depends(oauth2_scheme)) -> PublicUser:
@@ -930,6 +940,11 @@ async def analyze(data: AnalyzeIn, principal: Principal = Depends(analyze_princi
             raise HTTPException(
                 status_code=403,
                 detail="Please confirm your email address first. Check your inbox for the link.",
+                # 403 alone is ambiguous here -- an unactivated device gets one
+                # too -- so name the reason in a header the app can branch on
+                # without string-matching the message. Additive: the body is
+                # unchanged for anything that already reads `detail`.
+                headers={"X-Error-Code": "email_not_verified"},
             )
 
     # Work out how this analysis would be paid for WITHOUT charging yet. Every

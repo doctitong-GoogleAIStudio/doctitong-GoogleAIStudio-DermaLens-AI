@@ -44,6 +44,8 @@ export interface ServerAuthResult {
   token?: string;
   fullName?: string;
   detail?: string;
+  /** Undefined when the response carried no user (an error, or an old server). */
+  emailVerified?: boolean;
 }
 
 async function postAuth(path: string, body: unknown): Promise<ServerAuthResult> {
@@ -74,6 +76,7 @@ async function postAuth(path: string, body: unknown): Promise<ServerAuthResult> 
     token: typeof json?.access_token === "string" ? json.access_token : undefined,
     fullName: typeof json?.user?.full_name === "string" ? json.user.full_name : undefined,
     detail: typeof json?.detail === "string" ? json.detail : undefined,
+    emailVerified: typeof json?.user?.email_verified === "boolean" ? json.user.email_verified : undefined,
   };
 }
 
@@ -125,6 +128,77 @@ export async function tokenIsValid(): Promise<boolean> {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Email verification
+//
+// The backend confirms an address by emailing a LINK, which the person opens
+// in a browser (GET /api/auth/verify-email). The app therefore cannot complete
+// verification itself -- it can only say what is needed, send a fresh email,
+// and re-check afterwards. That is why there is no code-entry screen.
+// ---------------------------------------------------------------------------
+export interface ServerIdentity {
+  fullName: string;
+  email: string;
+  emailVerified: boolean;
+}
+
+/**
+ * The signed-in account as the server sees it. Null when there is no token or
+ * the backend cannot be reached, which callers must treat as "unknown" rather
+ * than as "unverified" -- showing a confirm-your-email prompt to someone who is
+ * merely offline would be wrong.
+ */
+export async function serverMe(): Promise<ServerIdentity | null> {
+  const token = await getToken();
+  if (!token || !BASE) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const res = await fetch(apiUrl("/api/auth/me"), {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    });
+    if (res.status === 401) {
+      await clearToken();
+      return null;
+    }
+    if (!res.ok) return null;
+    const json: any = await res.json().catch(() => null);
+    if (typeof json?.email !== "string") return null;
+    return {
+      fullName: typeof json.full_name === "string" ? json.full_name : "",
+      email: json.email,
+      // An older backend omits the field. Assume verified rather than nagging
+      // the user about something the server is not actually enforcing.
+      emailVerified: typeof json.email_verified === "boolean" ? json.email_verified : true,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export type ResendOutcome = "sent" | "already_verified" | "unavailable" | "not_signed_in";
+
+/**
+ * Asks the backend to send a fresh confirmation link. "unavailable" means the
+ * server has no mail provider configured, which is a server problem the user
+ * cannot fix by retrying -- say so rather than inviting another attempt.
+ */
+export async function resendVerification(): Promise<ResendOutcome> {
+  const token = await getToken();
+  if (!token || !BASE) return "not_signed_in";
+  const { status, json } = await postJson("/api/auth/resend-verification", {}, token);
+  if (status === 401) {
+    await clearToken();
+    return "not_signed_in";
+  }
+  if (status !== 200) return "unavailable";
+  if (json?.status === "already_verified") return "already_verified";
+  return json?.sent === true ? "sent" : "unavailable";
 }
 
 // ---------------------------------------------------------------------------
@@ -258,6 +332,8 @@ export interface ServerUsage {
   freeAnalyses: number;
   /** Credits the ACCOUNT holds. The server owns this number; the app only shows it. */
   creditBalance: number;
+  /** True when the server will refuse analyses from an unconfirmed address. */
+  emailVerificationRequired: boolean;
 }
 
 /** Null when offline or not signed in to the backend — caller keeps its local count. */
@@ -278,6 +354,7 @@ export async function serverUsage(): Promise<ServerUsage | null> {
       analysesUsed: json.analyses_used,
       freeAnalyses: json.free_analyses ?? 1,
       creditBalance: typeof json.credit_balance === "number" ? json.credit_balance : 0,
+      emailVerificationRequired: json.email_verification_required === true,
     };
   } catch {
     return null;

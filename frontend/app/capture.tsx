@@ -13,7 +13,7 @@ import { Button } from "@/src/components/Button";
 import { ClinicalHistorySheet } from "@/src/components/ClinicalHistorySheet";
 import { ReconnectSheet } from "@/src/components/ReconnectSheet";
 import { useAuth } from "@/src/auth";
-import { analyzeImages } from "@/src/analysis";
+import { EmailNotVerifiedError, analyzeImages } from "@/src/analysis";
 import { useCredits } from "@/src/billing";
 import { useAddHistory, useUpdateHistory, readHistory } from "@/src/history";
 import { makeStyles, spacing, radius, fonts, fontSize } from "@/src/theme";
@@ -97,7 +97,7 @@ export default function Capture() {
   const addHistory = useAddHistory();
   const updateHistory = useUpdateHistory();
   const { canAnalyze, countAnalysis } = useCredits();
-  const { needsReconnect } = useAuth();
+  const { needsReconnect, refreshVerification } = useAuth();
 
   const [shots, setShots] = useState<Shot[]>([]);
   const [clinicalHistory, setClinicalHistory] = useState<ClinicalHistory>({});
@@ -255,6 +255,15 @@ export default function Capture() {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       router.replace({ pathname: "/result", params: { id } });
     } catch (e: any) {
+      // The photos are still here, so send the user somewhere they can fix it
+      // rather than leaving them with an error they cannot act on. Refresh
+      // first so the screen opens knowing the real state.
+      if (e instanceof EmailNotVerifiedError) {
+        setAnalyzing(false);
+        void refreshVerification();
+        router.push("/verify-email");
+        return;
+      }
       setError(e?.message || "Analysis failed. Please try again.");
       setAnalyzing(false);
     }

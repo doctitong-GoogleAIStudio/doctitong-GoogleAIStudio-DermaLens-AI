@@ -14,6 +14,18 @@ export interface AnalysisImage {
   mimeType?: string;
 }
 
+/**
+ * The server refused because the account's email address is unconfirmed. Thrown
+ * separately from a plain Error so the UI can offer the confirmation screen
+ * instead of just showing text the user cannot act on.
+ */
+export class EmailNotVerifiedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "EmailNotVerifiedError";
+  }
+}
+
 function normalizeMime(mime?: string): string {
   const m = (mime ?? "").toLowerCase();
   return ALLOWED_MIMES.includes(m) ? m : "image/jpeg";
@@ -62,6 +74,17 @@ export async function analyzeImages(
     if (res.status === 401) {
       await clearToken();
       throw new Error("Your session expired. Please sign out and sign in again to continue.");
+    }
+    // A 403 can also mean "device not activated", so go by the header the
+    // server sets, falling back to the message if it ever goes missing.
+    if (
+      res.status === 403 &&
+      (res.headers.get("X-Error-Code") === "email_not_verified" ||
+        /confirm your email/i.test(detail))
+    ) {
+      throw new EmailNotVerifiedError(
+        detail || "Please confirm your email address before running an analysis.",
+      );
     }
     throw new Error(detail || `AI analysis failed (${res.status}). Please try again.`);
   }

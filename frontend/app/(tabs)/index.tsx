@@ -17,7 +17,7 @@ export default function Home() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { user, signOut, needsReconnect } = useAuth();
+  const { user, signOut, needsReconnect, needsEmailVerification } = useAuth();
   const { available: billingAvailable, credits, freeLeft, canAnalyze } = useCredits();
   const { data: history = [], isLoading, refetch } = useHistory();
   const deleteItem = useDeleteHistory();
@@ -72,6 +72,20 @@ export default function Home() {
         <Pressable style={styles.reconnectBanner} onPress={() => setReconnectOpen(true)} testID="reconnect-banner">
           <Ionicons name="cloud-offline-outline" size={18} color={colors.onWarning} />
           <Text style={styles.reconnectText}>Confirm your password to enable AI analysis</Text>
+          <Ionicons name="chevron-forward" size={18} color={colors.onWarning} />
+        </Pressable>
+      )}
+
+      {/* Only shown once the server has said it enforces verification AND that
+          this address is unconfirmed — never on a guess or while offline. */}
+      {needsEmailVerification && !needsReconnect && (
+        <Pressable
+          style={styles.reconnectBanner}
+          onPress={() => router.push("/verify-email")}
+          testID="verify-email-banner"
+        >
+          <Ionicons name="mail-unread-outline" size={18} color={colors.onWarning} />
+          <Text style={styles.reconnectText}>Confirm your email to enable AI analysis</Text>
           <Ionicons name="chevron-forward" size={18} color={colors.onWarning} />
         </Pressable>
       )}

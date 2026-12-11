@@ -40,7 +40,7 @@ export default function AccountAndSubscription() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { user, deleteAccount } = useAuth();
+  const { user, deleteAccount, emailVerified, verificationRequired } = useAuth();
   const { available: billingAvailable, credits, freeLeft, restore, refresh } = useCredits();
 
   const [password, setPassword] = useState("");
@@ -131,6 +131,26 @@ export default function AccountAndSubscription() {
               <Text style={styles.cardTitle}>{user?.full_name ?? "Your account"}</Text>
             </View>
             <Text style={styles.cardText}>{user?.email}</Text>
+            {/* emailVerified is null when offline or unknown — say nothing then
+                rather than implying the address has a problem. */}
+            {emailVerified === false ? (
+              <Pressable
+                style={styles.verifyRow}
+                onPress={() => router.push("/verify-email")}
+                testID="account-verify-email"
+              >
+                <Ionicons name="mail-unread-outline" size={18} color={colors.warning} />
+                <Text style={styles.verifyText}>
+                  Email not confirmed{verificationRequired ? " — AI analysis is unavailable" : ""}
+                </Text>
+                <Ionicons name="chevron-forward" size={18} color={colors.muted} />
+              </Pressable>
+            ) : emailVerified === true ? (
+              <View style={styles.verifyRow} testID="account-email-confirmed">
+                <Ionicons name="checkmark-circle-outline" size={18} color={colors.success} />
+                <Text style={styles.verifyText}>Email confirmed</Text>
+              </View>
+            ) : null}
           </View>
 
           {/* ---- Manage subscription ---- */}
@@ -334,6 +354,16 @@ const useStyles = makeStyles((colors) => ({
   cardHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginBottom: spacing.sm },
   cardTitle: { fontFamily: fonts.bodySemi, fontSize: fontSize.base, color: colors.onSurface, flex: 1 },
   cardText: { fontFamily: fonts.body, fontSize: fontSize.base, color: colors.onSurfaceSecondary, lineHeight: 20 },
+  verifyRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: spacing.sm,
+    marginTop: spacing.md,
+    paddingTop: spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: colors.divider,
+  },
+  verifyText: { flex: 1, fontFamily: fonts.bodyMedium, fontSize: fontSize.sm, color: colors.onSurfaceSecondary },
   planRow: { flexDirection: "row", alignItems: "flex-start", gap: spacing.md, marginBottom: spacing.md },
   planName: { fontFamily: fonts.displaySemi, fontSize: fontSize.lg, color: colors.onSurface, marginBottom: 2 },
   pill: { paddingHorizontal: spacing.md, paddingVertical: 4, borderRadius: radius.pill },
