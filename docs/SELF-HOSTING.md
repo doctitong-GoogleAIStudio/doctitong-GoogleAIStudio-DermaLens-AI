@@ -521,11 +521,29 @@ The API integration suite runs against a live server:
 
 ```bash
 pip install -r backend/requirements-dev.txt
-EXPO_PUBLIC_BACKEND_URL=https://api.aivicventures.com pytest backend/tests
+EXPO_PUBLIC_BACKEND_URL=https://staging.example.com pytest backend/tests
 ```
 
-It creates real accounts and consumes real Gemini quota — point it at a staging
-deployment, not production.
+**Never point that at production.** It creates a couple of dozen accounts, and
+the account-deletion suite leaves `account_deletions` records that a TTL index
+keeps for two years. It also needs direct MongoDB access for roughly half its
+assertions, which a production compose file does not grant — `mongo` is only
+`expose`d inside the Docker network, so `MONGO_URL` from your machine resolves
+to your *own* database. The tests then drive one database while asserting
+against another, so they do not simply fail, they report nonsense.
+
+To run the suite against a real deployment, do it on the deployment host:
+
+```bash
+scripts/run-backend-suite.sh
+```
+
+That starts a throwaway container from the image already serving traffic, on
+the stack's own Docker network, against a separate database (`<live db>_test`),
+and drops that database afterwards. No `GEMINI_API_KEY` or mail provider is
+passed, so the tests that would spend money or send mail skip themselves. Pass
+`--keep` to inspect the test database afterwards, or `-- -k something` to narrow
+the run.
 
 ---
 
