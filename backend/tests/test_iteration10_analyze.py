@@ -188,18 +188,6 @@ class TestRegression:
         body = r.json()
         assert body["email"] == TEST_EMAIL
 
-    def test_device_status_ok(self, auth_headers):
-        r = requests.get(f"{BASE_URL}/api/device/status",
-                         headers=auth_headers, params={"device_id": "TEST-ITER10-XX"},
-                         timeout=30)
-        assert r.status_code == 200
-        assert "activated" in r.json()
-
-    def test_activation_tool_ok(self):
-        r = requests.get(f"{BASE_URL}/api/activation-tool", timeout=30)
-        assert r.status_code == 200
-        assert "Offline Activation Generator" in r.text
-
     def test_report_pdf_ok(self, auth_headers):
         html = "<html><body><h1>Report</h1><p>Information Used</p></body></html>"
         r = requests.post(f"{BASE_URL}/api/report/pdf", headers=auth_headers,

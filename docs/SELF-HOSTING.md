@@ -328,16 +328,16 @@ docker compose exec mongo mongorestore \
   --nsFrom='<OLD_DB_NAME>.*' --nsTo='dermalens.*' /tmp/dump
 ```
 
-Collections carried over: `users`, `analysis_logs`, `activated_devices`,
-`activation_requests`, `subscriptions`, `account_deletions`. Indexes are
-recreated on startup, so a restore without them is fine.
+Collections carried over: `users`, `analysis_logs`, `credit_balances`,
+`credit_purchases`, `email_verifications`, `account_deletions`. Two more,
+`activated_devices` and `activation_requests`, may hold rows from the removed
+device-activation feature; nothing reads them, but they are still personal data,
+so carry them across rather than dropping them. Indexes are recreated on
+startup, so a restore without them is fine.
 
-Two values must be copied across verbatim or you will break existing users:
+One value must be copied across verbatim or you will break existing users:
 
 - **`JWT_SECRET`** — a new one signs out every logged-in device.
-- **`ACTIVATION_SECRET`** — a new one invalidates every activation key already
-  issued. It also has to match the secret baked into
-  `AiDerma-Activation-Generator.html` and the shipped app.
 
 Scan history, photos and notes live **on each device**, never on the server —
 nothing to migrate, and nothing lost by switching hosts.
@@ -412,8 +412,8 @@ paying user.
 
 ## Email
 
-Only admin notifications are sent: device-activation requests and
-account-deletion notices. Configure one provider in `backend/.env`.
+Email carries account-deletion notices to the admin and the address-confirmation
+link to each new user. Configure one provider in `backend/.env`.
 
 **SMTP** — any mail provider, or your own server:
 
@@ -438,9 +438,10 @@ ADMIN_EMAIL=admin@aivicventures.com
 RESEND_API_KEY=re_...
 ```
 
-**Leave it all blank to disable email.** Nothing breaks: `/api/device/request-activation`
-returns `{"status": "recorded", "emailed": false}` and the request is still
-stored in the `activation_requests` collection, where you can read it with
+**Leave it all blank to disable email.** The API keeps working, but no
+confirmation links can be sent — so leave `REQUIRE_EMAIL_VERIFICATION` off too,
+or new accounts will have no way to confirm themselves. Deletion requests are
+still written to `account_deletion_requests`, where you can read them with
 `mongosh`. `ADMIN_EMAIL` accepts a comma-separated list.
 
 `/api/health` reports the active provider, so you can confirm config without
@@ -450,8 +451,9 @@ sending anything.
 
 ## Backups
 
-The database holds accounts, subscription state and device activations. Losing
-it means every user has to sign up again and every paid activation is lost.
+The database holds accounts, credit balances and the Play purchase tokens that
+stop a purchase being credited twice. Losing it means every user has to sign up
+again and every unspent credit is gone.
 
 ```bash
 #!/bin/sh
@@ -466,8 +468,8 @@ docker compose -f /opt/dermalens/docker-compose.yml exec -T mongo \
 find "$DEST" -name 'dermalens-*.gz' -mtime +30 -delete
 ```
 
-Also keep `backend/.env` somewhere safe and offline — `JWT_SECRET` and
-`ACTIVATION_SECRET` cannot be regenerated without disrupting live users.
+Also keep `backend/.env` somewhere safe and offline — `JWT_SECRET` cannot be
+regenerated without signing out every logged-in device.
 
 Restore test (do this once, before you need it):
 
@@ -553,7 +555,7 @@ Full annotated list: [`backend/.env.example`](../backend/.env.example).
 | `WEB_CONCURRENCY` | `2` | Uvicorn workers. |
 | `CORS_ALLOW_ORIGINS` | `*` | Comma-separated browser origins allowed to call the API. |
 
-### Email, Play, activation
+### Email and Play
 
 | Variable | Notes |
 |---|---|
@@ -564,5 +566,4 @@ Full annotated list: [`backend/.env.example`](../backend/.env.example).
 | `RESEND_API_KEY` | Resend provider. |
 | `ANDROID_PACKAGE_NAME` | Must equal `android.package` in `frontend/app.json` (`com.aivicventures.dermalensai.app`). |
 | `PLAY_SERVICE_ACCOUNT_JSON` | Inline JSON or a file path. Blank skips verification. |
-| `ACTIVATION_SECRET` | Must match the app and the offline key generator. |
 | `DELETION_RECORD_RETENTION_DAYS` | `730`. TTL on `sha256(email)` deletion records. |

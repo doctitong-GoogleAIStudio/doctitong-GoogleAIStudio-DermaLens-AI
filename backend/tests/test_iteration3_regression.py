@@ -3,7 +3,6 @@
 Endpoints under review:
   * POST /api/auth/login
   * GET  /api/auth/me
-  * GET  /api/activation-tool
 """
 import os
 import pytest
@@ -58,12 +57,3 @@ def test_me_200(api, token):
     assert r.status_code == 200
     body = r.json()
     assert body["email"] == "test1@example.com"
-
-
-# --- activation tool (offline generator HTML) ---
-def test_activation_tool_200(api):
-    r = api.get(f"{BASE_URL}/api/activation-tool", timeout=15)
-    assert r.status_code == 200
-    assert "text/html" in r.headers.get("content-type", "")
-    # sanity: page contains the tool name / a hint text
-    assert "Activation" in r.text or "activation" in r.text

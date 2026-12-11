@@ -57,18 +57,17 @@ request open while Gemini analyses up to four photos. You would do the whole
 rewrite and still need a VPS.
 
 **2. Your app is already published and has users.** `versionCode 124` is live on
-Google Play. Installed copies talk to a fixed API contract — 23 endpoints, JWT
-format, the HMAC activation scheme, the exact JSON shapes the app parses. A
+Google Play. Installed copies talk to a fixed API contract — JWT format, the
+Play purchase-verification flow, the exact JSON shapes the app parses. A
 rewrite has to reproduce all of it bug-for-bug, and anything you get subtly
 wrong breaks apps already on people's phones, which you cannot roll back.
 
 **3. The volume is larger than it looks.** ~1,600 lines of backend, and the
 non-trivial parts are the parts hardest to port: Gemini vision prompting and
-strict-JSON parsing, PDF report generation, Google Play purchase verification,
-HMAC device activation that must stay byte-compatible with the shipped app and
-the offline key generator, per-account rate limiting, and the GDPR account
-deletion / de-identification flow. Plus the backend tests, which all assume the
-current API.
+strict-JSON parsing, PDF report generation, Google Play purchase verification
+with its replay guard, email-confirmation tokens, per-account rate limiting, and
+the GDPR account deletion / de-identification flow. Plus the backend tests,
+which all assume the current API.
 
 A VPS costs a few dollars a month. A rewrite costs weeks and risks your live
 users. If you want Laravel for other reasons — your own familiarity, other
@@ -243,17 +242,11 @@ worker serves many concurrent requests by itself. More workers than cores would
 just add memory and context switching.
 
 **Fresh install, no existing accounts?** Generate new secrets and skip the
-migration entirely — nothing carries over and there is nothing to break. This
-is also the moment to set a brand-new `ACTIVATION_SECRET` (`openssl rand -hex
-32`): the value that used to be hardcoded in this repository is in public git
-history, so anyone could mint activation keys with it. Leave
-`ACTIVATION_SECRET` empty if you do not use device activation at all — those
-endpoints then return 503 and everything else works normally.
+migration entirely — nothing carries over and there is nothing to break.
 
 > **Migrating an existing database?** Then do the opposite: copy the
-> **existing** `JWT_SECRET` and `ACTIVATION_SECRET` rather than generating new
-> ones, or you will sign out every user and invalidate every activation key
-> already issued. See
+> **existing** `JWT_SECRET` rather than generating a new one, or you will sign
+> out every logged-in device. See
 > [SELF-HOSTING.md](SELF-HOSTING.md#migrating-data-off-emergent).
 
 Start it:
@@ -443,8 +436,8 @@ database on a schedule:
   --archive --gzip > ~/backups/dermalens-$(date -u +\%Y\%m\%d).gz
 ```
 
-Keep `backend/.env` somewhere off the server. `JWT_SECRET` and
-`ACTIVATION_SECRET` cannot be regenerated without disrupting live users.
+Keep `backend/.env` somewhere off the server. `JWT_SECRET` cannot be
+regenerated without signing out every logged-in device.
 
 ---
 

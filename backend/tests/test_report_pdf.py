@@ -2,7 +2,7 @@
 
 Covers:
 - POST /api/report/pdf: success, unauth, base64 image, unsafe filename
-- Regression: /api/auth/login, /api/auth/me, /api/activation-tool
+- Regression: /api/auth/login, /api/auth/me
 """
 import base64
 import os
@@ -99,8 +99,3 @@ class TestRegression:
         r = requests.get(f"{BASE_URL}/api/auth/me", headers=auth_headers, timeout=30)
         assert r.status_code == 200
         assert r.json()["email"] == TEST_EMAIL
-
-    def test_activation_tool_200(self):
-        r = requests.get(f"{BASE_URL}/api/activation-tool", timeout=30)
-        assert r.status_code == 200
-        assert "Offline Activation Generator" in r.text

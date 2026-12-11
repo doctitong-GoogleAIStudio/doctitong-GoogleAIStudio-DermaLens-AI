@@ -1,7 +1,5 @@
 """Backend API tests for the DermaLens AI app."""
 import base64
-import hashlib
-import hmac
 import io
 import os
 import time
@@ -21,7 +19,6 @@ load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
 BASE_URL = os.environ["EXPO_PUBLIC_BACKEND_URL"].rstrip("/")
 API = f"{BASE_URL}/api"
-ACTIVATION_SECRET = os.environ["ACTIVATION_SECRET"]
 
 SESSION = requests.Session()
 SESSION.headers.update({"Content-Type": "application/json"})
@@ -157,45 +154,3 @@ class TestAnalyze:
         assert isinstance(j["differentialDiagnoses"], list)
         assert isinstance(j["nextSteps"], list) and len(j["nextSteps"]) > 0
         assert isinstance(j["disclaimer"], str) and len(j["disclaimer"]) > 10
-
-
-# -------- Device Activation --------
-def _expected_key(device_id: str) -> str:
-    norm = device_id.strip().upper()
-    d = hmac.new(ACTIVATION_SECRET.encode(), norm.encode(), hashlib.sha256).hexdigest()[:16].upper()
-    return "-".join(d[i:i + 4] for i in range(0, 16, 4))
-
-
-class TestActivation:
-    def test_request_activation_no_auth(self):
-        r = SESSION.post(f"{API}/device/request-activation", json={"device_id": "ABCD-1234-EF56"})
-        assert r.status_code == 401
-
-    def test_request_activation_ok(self, signup_user):
-        r = SESSION.post(f"{API}/device/request-activation",
-                         json={"device_id": "ABCD-1234-EF56"},
-                         headers={"Authorization": f"Bearer {signup_user['token']}"}, timeout=45)
-        assert r.status_code == 200, r.text
-        j = r.json()
-        assert j["status"] in {"sent", "recorded"}
-        assert "emailed" in j
-
-    def test_activation_tool_html(self):
-        r = SESSION.get(f"{API}/activation-tool")
-        assert r.status_code == 200
-        html = r.text
-        assert "Offline Activation Generator" in html
-        assert "Device ID" in html
-        assert "sha256" in html.lower()
-        # Ensure input field present
-        assert 'id="did"' in html
-
-    def test_key_parity(self):
-        # Compute using our formula and hit unrelated flow to ensure format matches expected
-        did = "ABCD-1234-EF56"
-        key = _expected_key(did)
-        # Must be AAAA-BBBB-CCCC-DDDD
-        parts = key.split("-")
-        assert len(parts) == 4 and all(len(p) == 4 for p in parts)
-        # Uppercased hex only
-        assert all(all(c in "0123456789ABCDEF" for c in p) for p in parts)

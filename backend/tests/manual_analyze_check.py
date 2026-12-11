@@ -26,7 +26,7 @@ with httpx.Client(timeout=180) as c:
 
     show("no auth (expect 401)", c.post(f"{BASE}/api/analyze",
                                         json={"images": [{"mimeType": "image/jpeg", "data": IMG}]}))
-    show("bad activation key (expect 403)",
+    show("activation-key header ignored (expect 401)",
          c.post(f"{BASE}/api/analyze", headers={"X-Activation-Key": "AAAA-BBBB-CCCC-DDDD"},
                 json={"images": [{"mimeType": "image/jpeg", "data": IMG}]}))
     show("bad mime (expect 422)",

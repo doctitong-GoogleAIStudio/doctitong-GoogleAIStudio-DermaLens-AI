@@ -1,7 +1,7 @@
 """Iteration 18: Security-fixed /api/analyze endpoint tests.
 
 Covers:
-- Auth: no header -> 401, bad activation -> 403, valid JWT -> 200 with expected keys.
+- Auth: no header -> 401, X-Activation-Key ignored -> 401, valid JWT -> 200.
 - Validation (422): unsupported mime, data: prefix, 5 images, 0 images, non-base64, >8MB decoded.
 - Google error text NOT leaked (mapped messages).
 - analysis_logs row written for each call.
@@ -145,15 +145,39 @@ class TestAnalyzeAuth:
         )
         assert r.status_code == 401, r.text
 
-    def test_invalid_activation_key_returns_403(self):
+    def test_activation_key_header_no_longer_authenticates(self):
+        """X-Activation-Key must not be a way into /api/analyze.
+
+        It used to be: a valid offline activation key authenticated the caller
+        with no account at all, and this test asserted the 403 an *invalid* one
+        got. Both the header and the HMAC secret behind it are gone, so the
+        request is now simply unauthenticated. 401 is the pass condition --
+        a 403 would mean the header is still being consulted, and a 200 would
+        mean it still works.
+        """
         r = requests.post(
             f"{BASE_URL}/api/analyze",
             headers={"X-Activation-Key": "AAAA-BBBB-CCCC-DDDD"},
             json={"images": [{"mimeType": "image/jpeg", "data": _jpeg_b64()}]},
             timeout=30,
         )
-        assert r.status_code == 403, r.text
-        assert r.json().get("detail") == "App is not activated."
+        assert r.status_code == 401, r.text
+
+    @pytest.mark.parametrize("method,path", [
+        ("post", "/api/device/request-activation"),
+        ("post", "/api/device/activate"),
+        ("get", "/api/device/status"),
+        ("get", "/api/activation-tool"),
+    ])
+    def test_activation_routes_are_gone(self, method, path):
+        """The offline-activation endpoints were removed; they must not come back.
+
+        /activation-tool served the admin key generator with the HMAC secret
+        embedded in the page, so its return would re-expose the secret to anyone
+        who could reach the URL.
+        """
+        r = getattr(requests, method)(f"{BASE_URL}{path}", timeout=30)
+        assert r.status_code == 404, f"{path} answered {r.status_code}: {r.text[:200]}"
 
 
 # ---------- /api/analyze validation (422) ----------

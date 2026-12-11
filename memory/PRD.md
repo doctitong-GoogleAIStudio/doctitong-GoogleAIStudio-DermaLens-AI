@@ -129,7 +129,20 @@ GCash QR for payment (owner to upload).
   each analysis and keeps `max(deviceCount, accountCount)` (device floor still blocks multi-account
   abuse on one phone). Backend `FREE_ANALYSES` env (default 1) must match `products.ts`.
 
+- DEVICE ACTIVATION REMOVED FROM THE API (2026-12-11): the client dropped the trial/activation
+  flow back in 2026-06 (see "Standalone offline rewrite" above), but the backend kept the whole
+  scheme — `ACTIVATION_SECRET`, `POST /api/device/{activate,request-activation}`,
+  `GET /api/device/status`, and `GET /api/activation-tool`, which served the admin key generator
+  with the HMAC secret embedded in the page. `/api/analyze` also accepted an `X-Activation-Key`
+  header as an alternative to a bearer token, i.e. a route in with no account at all; production
+  had no secret configured, so that path answered 503 rather than being usable. All of it is gone,
+  along with `backend/static/sha256.min.js`. `activated_devices` and `activation_requests` keep
+  their rows (still personal data, still cleaned by account deletion) and `analysis_logs` keeps the
+  `activation_device_id` column, now always None, so old and new rows share one shape.
+  `tests/test_iteration9_device_activation.py` was deleted; that the routes stay 404 and the header
+  no longer authenticates is asserted in `tests/test_iteration18_analyze_security.py`.
+
 ## Next Tasks
 1. Replace placeholder GCash QR with the owner's uploaded QR.
 2. Add history item delete + pull-to-refresh.
-3. Optional: paywall polish (activation success confetti, receipt reference in email).
+3. Optional: paywall polish (success confetti, receipt reference in email).

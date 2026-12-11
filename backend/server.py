@@ -5,7 +5,6 @@ import io
 import time
 import base64
 import binascii
-import hmac
 import hashlib
 import json
 import logging
@@ -115,14 +114,6 @@ EMAIL_FROM_NAME = os.environ.get("EMAIL_FROM_NAME", "DermaLens AI")
 # Comma-separated web origins allowed to call this API from a browser, e.g.
 # "https://app.aivicventures.com". Defaults to "*" (any origin).
 CORS_ALLOW_ORIGINS = [o.strip() for o in os.environ.get("CORS_ALLOW_ORIGINS", "*").split(",") if o.strip()] or ["*"]
-# HMAC secret behind the offline device-activation keys. There is deliberately no
-# default: this repository is public, so a hardcoded fallback would let anyone
-# compute valid keys for any Device ID and skip paying. Unset, the activation
-# endpoints return 503 rather than trusting a guessable secret.
-# Generate with `openssl rand -hex 32` and keep it identical across the backend,
-# the shipped app and the offline key generator.
-ACTIVATION_SECRET = os.environ.get("ACTIVATION_SECRET", "").strip()
-
 # Public pages (privacy policy / account deletion) and Google Play server-side verification.
 SUPPORT_EMAIL = os.environ.get("SUPPORT_EMAIL", "")
 # Absolute https origin of this backend as seen from the internet, e.g. https://api.example.com.
@@ -228,10 +219,6 @@ class AnalyzeIn(BaseModel):
     images: List[AnalyzeImageIn] = Field(min_length=1, max_length=4)
     history: Optional[ClinicalHistoryIn] = None
     viewLabels: Optional[List[str]] = None
-
-
-class ActivationRequestIn(BaseModel):
-    device_id: str = Field(min_length=3, max_length=64)
 
 
 # ---------------------------------------------------------------------------
@@ -439,48 +426,25 @@ def month_window(now: Optional[datetime] = None) -> tuple:
     return start, nxt
 
 
-def require_activation_secret() -> None:
-    """Activation is unavailable until an ACTIVATION_SECRET is configured."""
-    if not ACTIVATION_SECRET:
-        raise HTTPException(
-            status_code=503,
-            detail="Device activation is not configured on this server.",
-        )
-
-
-def make_activation_key(device_id: str) -> str:
-    require_activation_secret()
-    norm = device_id.strip().upper()
-    digest = hmac.new(ACTIVATION_SECRET.encode(), norm.encode(), hashlib.sha256).hexdigest()
-    s = digest[:16].upper()
-    return "-".join(s[i:i + 4] for i in range(0, 16, 4))
-
-
 class Principal(BaseModel):
-    """Who is calling /api/analyze — a signed-in account or an activated device."""
-    kind: str  # "user" | "device"
+    """Who is calling /api/analyze.
+
+    Only signed-in accounts remain. Offline device activation used to be a
+    second kind here, reached with an X-Activation-Key header and no account at
+    all; it was removed along with its HMAC secret. `kind` is kept because
+    analysis_logs rows written while that existed carry it.
+    """
+    kind: str  # "user"
     id: str
 
 
 async def analyze_principal(
     authorization: Optional[str] = Header(default=None),
-    x_activation_key: Optional[str] = Header(default=None, alias="X-Activation-Key"),
 ) -> Principal:
     if authorization and authorization.lower().startswith("bearer "):
         token = authorization.split(" ", 1)[1].strip()
         user = await get_current_user(token)
         return Principal(kind="user", id=user.id)
-
-    if x_activation_key:
-        # Checked before the scan so the answer is the same whether or not any
-        # device happens to be activated yet.
-        require_activation_secret()
-        supplied = x_activation_key.strip().upper().replace(" ", "")
-        async for doc in db.activated_devices.find({}, {"device_id": 1}):
-            device_id = doc.get("device_id") or ""
-            if device_id and hmac.compare_digest(supplied, make_activation_key(device_id)):
-                return Principal(kind="device", id=device_id)
-        raise HTTPException(status_code=403, detail="App is not activated.")
 
     raise HTTPException(status_code=401, detail="Not authenticated",
                         headers={"WWW-Authenticate": "Bearer"})
@@ -729,7 +693,9 @@ async def _log_analysis(principal: Principal, image_count: int, started: float,
         await db.analysis_logs.insert_one({
             "principal_kind": principal.kind,
             "user_id": principal.id if principal.kind == "user" else None,
-            "activation_device_id": principal.id if principal.kind == "device" else None,
+            # Always None now that device activation is gone. Kept so rows written
+            # before its removal and rows written after share one shape.
+            "activation_device_id": None,
             "image_count": image_count,
             "latency_ms": int((time.monotonic() - started) * 1000),
             "status": status_code,
@@ -936,9 +902,10 @@ async def analyze(data: AnalyzeIn, principal: Principal = Depends(analyze_princi
     started = time.monotonic()
     image_count = len(data.images)
 
-    field = "user_id" if principal.kind == "user" else "activation_device_id"
     since = datetime.now(timezone.utc) - timedelta(hours=1)
-    recent = await db.analysis_logs.count_documents({field: principal.id, "status": 200, "created_at": {"$gte": since}})
+    recent = await db.analysis_logs.count_documents(
+        {"user_id": principal.id, "status": 200, "created_at": {"$gte": since}}
+    )
     if recent >= ANALYSES_PER_HOUR:
         raise HTTPException(
             status_code=429,
@@ -1089,88 +1056,6 @@ async def analyze(data: AnalyzeIn, principal: Principal = Depends(analyze_princi
     return result
 
 
-# ---------------------------------------------------------------------------
-# Device activation
-# ---------------------------------------------------------------------------
-def _activation_email_html(full_name: str, email: str, device_id: str) -> str:
-    from html import escape
-    return (
-        '<table role="presentation" width="100%" style="font-family:Arial,sans-serif;color:#111814">'
-        '<tr><td style="padding:24px">'
-        f'<h2 style="margin:0 0 8px">New device activation request</h2>'
-        f'<p style="margin:0 0 16px;color:#5C7066">A user has requested to activate {escape(EMAIL_FROM_NAME)}.</p>'
-        '<table role="presentation" width="100%" style="border-collapse:collapse;font-size:14px">'
-        f'<tr><td style="padding:8px 0;color:#5C7066">Name</td><td style="padding:8px 0"><strong>{escape(full_name)}</strong></td></tr>'
-        f'<tr><td style="padding:8px 0;color:#5C7066">Account email</td><td style="padding:8px 0"><strong>{escape(email)}</strong></td></tr>'
-        f'<tr><td style="padding:8px 0;color:#5C7066">Device ID</td><td style="padding:8px 0;font-family:monospace"><strong>{escape(device_id)}</strong></td></tr>'
-        '</table>'
-        '<p style="margin:16px 0 0;font-size:13px;color:#5C7066">After payment is confirmed via GCash, generate the '
-        'activation key for this Device ID using the offline activation generator tool and send it to the user.</p>'
-        f'<p style="font-size:12px;color:#8E9E96;margin-top:24px">Sent by {escape(EMAIL_FROM_NAME)}. '
-        'We never ask for your password or card details by email.</p>'
-        '</td></tr></table>'
-    )
-
-
-@api_router.post("/device/request-activation")
-async def request_activation(data: ActivationRequestIn, current_user: PublicUser = Depends(get_current_user)):
-    device_id = data.device_id.strip().upper()
-
-    await db.activation_requests.insert_one({
-        "user_id": current_user.id,
-        "full_name": current_user.full_name,
-        "email": current_user.email,
-        "device_id": device_id,
-        "created_at": datetime.now(timezone.utc),
-    })
-
-    admins = admin_recipients()
-    if not (admins and email_enabled()):
-        # The request is stored either way; the admin can read it from the DB.
-        return {"status": "recorded", "emailed": False}
-
-    sent = await send_email(
-        admins,
-        f"Device activation request \u2014 {current_user.full_name}",
-        _activation_email_html(current_user.full_name, current_user.email, device_id),
-    )
-    return {"status": "sent" if sent else "recorded", "emailed": sent}
-
-
-class DeviceActivateIn(BaseModel):
-    device_id: str
-    key: str
-
-
-@api_router.post("/device/activate")
-async def device_activate(data: DeviceActivateIn, current_user: PublicUser = Depends(get_current_user)):
-    """Records a device as permanently activated so it survives reinstall/logout."""
-    device_id = data.device_id.strip().upper()
-    supplied = data.key.strip().upper().replace(" ", "")
-    if not hmac.compare_digest(supplied, make_activation_key(device_id)):
-        raise HTTPException(status_code=400, detail="Invalid activation key for this device.")
-
-    await db.activated_devices.update_one(
-        {"device_id": device_id},
-        {
-            "$set": {"device_id": device_id, "last_seen_at": datetime.now(timezone.utc)},
-            "$setOnInsert": {
-                "activated_at": datetime.now(timezone.utc),
-                "activated_by_email": current_user.email,
-                "activated_by_name": current_user.full_name,
-            },
-        },
-        upsert=True,
-    )
-    return {"activated": True}
-
-
-@api_router.get("/device/status")
-async def device_status(device_id: str, current_user: PublicUser = Depends(get_current_user)):
-    doc = await db.activated_devices.find_one({"device_id": device_id.strip().upper()})
-    return {"activated": bool(doc)}
-
-
 class ReportIn(BaseModel):
     html: str
     filename: Optional[str] = None
@@ -1219,11 +1104,10 @@ async def _send_admin_email(subject: str, html: str) -> bool:
 async def _delete_user_account(user: dict, source: str) -> dict:
     """Hard-deletes the account and everything that identifies the person.
 
-    Deleted:        users, activation_requests, email_verifications, credit_balances,
+    Deleted:        users, activation_requests (legacy), email_verifications, credit_balances,
                     subscriptions (legacy verification snapshots)
     De-identified:  analysis_logs (user_id removed), credit_purchases (user_id removed, token
-                    kept — see below), activated_devices (name/email removed — the device
-                    activation itself keeps working, it was paid for)
+                    kept — see below), activated_devices (name/email removed)
     Retained:       one account_deletions record = sha256(email) + timestamp, auto-expired by a
                     TTL index after DELETION_RECORD_RETENTION_DAYS (legal / fraud / billing disputes).
     Photos, scans, notes and reports never reach this server — the app removes them locally.
@@ -1234,6 +1118,8 @@ async def _delete_user_account(user: dict, source: str) -> dict:
     email = user["email"]
     now = datetime.now(timezone.utc)
 
+    # Legacy: offline device activation was removed, but rows predating that are
+    # still personal data and still have to go when the account does.
     await db.activation_requests.delete_many({"user_id": user_id})
     # Legacy: rows from the subscription model this app no longer uses.
     await db.subscriptions.delete_many({"user_id": user_id})
@@ -1248,6 +1134,7 @@ async def _delete_user_account(user: dict, source: str) -> dict:
         {"user_id": user_id},
         {"$set": {"user_id": None, "deleted_user": True}},
     )
+    # Legacy, same reason: these rows name whoever activated the device.
     await db.activated_devices.update_many(
         {"activated_by_email": email},
         {"$unset": {"activated_by_email": "", "activated_by_name": ""}, "$set": {"activator_deleted_at": now}},
@@ -1435,225 +1322,6 @@ async def billing_usage(current_user: PublicUser = Depends(get_current_user)):
     }
 
 
-ACTIVATION_TOOL_HTML = """<!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"/>
-<meta name="viewport" content="width=device-width, initial-scale=1"/>
-<title>DermaLens AI \u2014 Offline Activation Generator</title>
-<style>
-  :root{--bg:#101412;--card:#181D1A;--fg:#E6EFEB;--muted:#8E9E96;--brand:#5C947A;--border:#2B3831}
-  *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--fg);font-family:-apple-system,Segoe UI,Roboto,Arial,sans-serif;
-       min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
-  .card{background:var(--card);border:1px solid var(--border);border-radius:20px;max-width:440px;width:100%;padding:28px}
-  h1{font-size:20px;margin:0 0 4px}
-  p.sub{color:var(--muted);margin:0 0 24px;font-size:14px}
-  label{display:block;font-size:13px;color:var(--muted);margin:16px 0 6px}
-  input{width:100%;background:#212925;border:1px solid var(--border);color:var(--fg);border-radius:12px;
-        padding:14px;font-size:16px;font-family:monospace;letter-spacing:1px;text-transform:uppercase}
-  button{width:100%;margin-top:20px;background:var(--brand);color:#0A140F;border:0;border-radius:12px;
-         padding:15px;font-size:16px;font-weight:700;cursor:pointer}
-  .out{margin-top:20px;background:#212925;border:1px dashed var(--brand);border-radius:12px;padding:18px;text-align:center;display:none}
-  .out .k{font-family:monospace;font-size:22px;letter-spacing:3px;color:var(--brand);font-weight:700}
-  .out small{color:var(--muted);display:block;margin-top:10px}
-  .copybtn{width:auto;margin-top:14px;padding:11px 20px;font-size:14px;border-radius:99px;
-           background:#2B3831;color:var(--fg);border:1px solid var(--brand);cursor:pointer;font-weight:700}
-  .copybtn:hover{background:var(--brand);color:#0A140F}
-  .err{color:#E05A6B;font-size:13px;margin-top:10px;display:none}
-  .logsec{margin-top:28px;border-top:1px solid var(--border);padding-top:20px}
-  .logsec h2{font-size:15px;margin:0 0 2px}
-  .logsec .cnt{color:var(--muted);font-size:12px;margin:0 0 12px}
-  .row{display:flex;gap:8px}
-  .row input{flex:1;text-transform:none;font-family:inherit;letter-spacing:0;font-size:14px;padding:11px}
-  .row button{margin-top:0;width:auto;padding:11px 14px;font-size:13px;background:#2B3831;color:var(--fg)}
-  .log{margin-top:14px;max-height:300px;overflow:auto}
-  .item{display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid var(--border);
-        border-radius:12px;margin-bottom:8px;background:#1E2521}
-  .item .info{flex:1;min-width:0}
-  .item .did{font-family:monospace;font-size:14px;font-weight:700;letter-spacing:1px}
-  .item .kk{font-family:monospace;font-size:13px;color:var(--brand);letter-spacing:1px}
-  .item .at{color:var(--muted);font-size:11px;margin-top:2px}
-  .item .act{background:transparent;border:1px solid var(--border);color:var(--muted);border-radius:8px;
-              padding:7px 9px;font-size:12px;cursor:pointer;width:auto;margin:0}
-  .item .act:hover{color:var(--fg)}
-  .empty{color:var(--muted);font-size:13px;text-align:center;padding:18px 0}
-  .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:24px;background:var(--brand);color:#0A140F;
-         font-weight:700;font-size:13px;padding:11px 18px;border-radius:99px;opacity:0;transition:opacity .2s;pointer-events:none}
-  .toast.on{opacity:1}
-  input.plain{text-transform:none;font-family:inherit;letter-spacing:0;font-size:15px}
-  .item .nm{font-family:inherit;font-size:14px;font-weight:700;color:var(--fg)}
-  .item .did{font-family:monospace;font-size:13px;color:var(--muted);letter-spacing:1px;font-weight:400}
-</style></head>
-<body>
-  <div class="card">
-    <h1>Offline Activation Generator</h1>
-    <p class="sub">Enter the customer's Device ID exactly as shown in their app, then generate the activation key. Works fully offline.</p>
-    <label for="cname">Customer Name <span style="text-transform:none">(optional)</span></label>
-    <input id="cname" class="plain" placeholder="e.g. Juan Dela Cruz" autocomplete="off"/>
-    <label for="did">Device ID</label>
-    <input id="did" placeholder="XXXX-XXXX-XXXX" autocomplete="off" autocapitalize="characters"/>
-    <div class="err" id="err">Please enter a valid Device ID.</div>
-    <button id="gen">Generate Activation Key</button>
-    <div class="out" id="out">
-      <div class="k" id="key"></div>
-      <button id="copyKey" class="copybtn">Copy Activation Key</button>
-      <small>Send this key to the customer after payment.</small>
-    </div>
-
-    <div class="logsec">
-      <h2>Issued Keys Log</h2>
-      <p class="cnt" id="cnt">No keys issued yet.</p>
-      <div class="row">
-        <input id="q" placeholder="Search name, device ID or key" autocomplete="off"/>
-        <button id="csv" title="Download CSV">CSV</button>
-        <button id="clr" title="Clear the whole log">Clear</button>
-      </div>
-      <div class="log" id="log"></div>
-    </div>
-  </div>
-  <div class="toast" id="toast"></div>
-<script>/*__SHA256__*/</script>
-<script>
-  var SECRET="__SECRET__";
-  var LOG_KEY="aiderma_activation_log";
-
-  function makeKey(deviceId){
-    var norm=deviceId.trim().toUpperCase();
-    var h=sha256.hmac(SECRET,norm);
-    var s=h.slice(0,16).toUpperCase();
-    return s.match(/.{1,4}/g).join('-');
-  }
-  function readLog(){
-    try{return JSON.parse(localStorage.getItem(LOG_KEY)||'[]');}catch(e){return [];}
-  }
-  function writeLog(l){
-    try{localStorage.setItem(LOG_KEY,JSON.stringify(l));}catch(e){}
-    renderLog();
-  }
-  function toast(m){
-    var t=document.getElementById('toast');t.textContent=m;t.className='toast on';
-    setTimeout(function(){t.className='toast';},1600);
-  }
-  function copy(txt,msg){
-    try{navigator.clipboard.writeText(txt);toast(msg||'Copied');}
-    catch(e){
-      var ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);
-      ta.select();try{document.execCommand('copy');toast(msg||'Copied');}catch(e2){}
-      document.body.removeChild(ta);
-    }
-  }
-  function addToLog(did,key,name){
-    var l=readLog();
-    var i=l.findIndex(function(e){return e.did===did;});
-    var entry={did:did,key:key,name:name||'',at:new Date().toISOString()};
-    if(i>-1){entry.at=l[i].at;if(!entry.name)entry.name=l[i].name||'';l.splice(i,1);}
-    l.unshift(entry);
-    writeLog(l);
-  }
-  function renameEntry(did){
-    var l=readLog();
-    var i=l.findIndex(function(e){return e.did===did;});
-    if(i<0)return;
-    var v=prompt('Customer name for '+did, l[i].name||'');
-    if(v===null)return;
-    l[i].name=v.trim();
-    writeLog(l);
-  }
-  function fmt(iso){
-    var d=new Date(iso);
-    if(isNaN(d)) return '';
-    return d.toLocaleDateString()+' '+d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
-  }
-  function renderLog(){
-    var l=readLog(), q=(document.getElementById('q').value||'').trim().toUpperCase();
-    var f=l.filter(function(e){
-      if(!q) return true;
-      return e.did.indexOf(q)>-1 || e.key.indexOf(q)>-1 || (e.name||'').toUpperCase().indexOf(q)>-1;
-    });
-    document.getElementById('cnt').textContent =
-      l.length===0 ? 'No keys issued yet.'
-      : l.length+' key'+(l.length===1?'':'s')+' issued'+(q?(' \\u00b7 '+f.length+' matching'):'');
-    var box=document.getElementById('log');
-    box.innerHTML='';
-    if(f.length===0){
-      var e=document.createElement('div');e.className='empty';
-      e.textContent = l.length ? 'No matches.' : 'Generated keys are saved here on this device.';
-      box.appendChild(e);return;
-    }
-    f.forEach(function(en){
-      var it=document.createElement('div');it.className='item';
-      var info=document.createElement('div');info.className='info';
-      var n=document.createElement('div');n.className='nm';n.textContent=en.name||'Unnamed customer';
-      if(!en.name) n.style.color='#8E9E96';
-      var d=document.createElement('div');d.className='did';d.textContent=en.did;
-      var k=document.createElement('div');k.className='kk';k.textContent=en.key;
-      var a=document.createElement('div');a.className='at';a.textContent=fmt(en.at);
-      info.appendChild(n);info.appendChild(d);info.appendChild(k);info.appendChild(a);
-      var ed=document.createElement('button');ed.className='act';ed.textContent='Name';
-      ed.title='Set or edit the customer name';
-      ed.onclick=function(){renameEntry(en.did);};
-      var cp=document.createElement('button');cp.className='act';cp.textContent='Copy';
-      cp.onclick=function(){copy(en.key,'Key copied');};
-      var rm=document.createElement('button');rm.className='act';rm.textContent='\\u2715';
-      rm.title='Remove from log';
-      rm.onclick=function(){writeLog(readLog().filter(function(x){return x.did!==en.did;}));};
-      it.appendChild(info);it.appendChild(ed);it.appendChild(cp);it.appendChild(rm);
-      box.appendChild(it);
-    });
-  }
-
-  var did=document.getElementById('did'),out=document.getElementById('out'),
-      keyEl=document.getElementById('key'),err=document.getElementById('err');
-  document.getElementById('gen').onclick=function(){
-    var v=did.value.trim().toUpperCase();
-    if(v.length<3){err.style.display='block';out.style.display='none';return;}
-    err.style.display='none';
-    var k=makeKey(v);
-    keyEl.textContent=k;out.style.display='block';
-    addToLog(v,k,document.getElementById('cname').value.trim());
-    copy(k,'Key copied');
-  };
-  document.getElementById('copyKey').onclick=function(){
-    var k=keyEl.textContent.trim();
-    if(k) copy(k,'Key copied');
-  };
-  did.onkeydown=function(e){if(e.key==='Enter'){document.getElementById('gen').onclick();}};
-  document.getElementById('q').oninput=renderLog;
-  document.getElementById('clr').onclick=function(){
-    if(readLog().length && confirm('Clear the entire issued-keys log?')) writeLog([]);
-  };
-  document.getElementById('csv').onclick=function(){
-    var l=readLog();
-    if(!l.length){toast('Log is empty');return;}
-    var rows=[['Customer Name','Device ID','Activation Key','Issued At']].concat(
-      l.map(function(e){return [e.name||'',e.did,e.key,e.at];}));
-    var csv=rows.map(function(r){return r.map(function(c){return '"'+String(c).replace(/"/g,'""')+'"';}).join(',');}).join('\\n');
-    var a=document.createElement('a');
-    a.href='data:text/csv;charset=utf-8,'+encodeURIComponent(csv);
-    a.download='dermalens-activation-log.csv';
-    document.body.appendChild(a);a.click();document.body.removeChild(a);
-    toast('CSV downloaded');
-  };
-  renderLog();
-</script>
-</body></html>"""
-
-
-@api_router.get("/activation-tool", response_class=HTMLResponse)
-async def activation_tool():
-    """Offline activation key generator (single downloadable HTML file for the admin)."""
-    sha_src = ""
-    for sha_path in (
-        ROOT_DIR / "static" / "sha256.min.js",
-        ROOT_DIR.parent / "frontend" / "node_modules" / "js-sha256" / "build" / "sha256.min.js",
-    ):
-        try:
-            sha_src = sha_path.read_text()
-            break
-        except Exception:
-            continue
-    require_activation_secret()
-    html = ACTIVATION_TOOL_HTML.replace("/*__SHA256__*/", sha_src).replace("__SECRET__", ACTIVATION_SECRET)
-    return HTMLResponse(content=html)
 
 
 # ---------------------------------------------------------------------------
