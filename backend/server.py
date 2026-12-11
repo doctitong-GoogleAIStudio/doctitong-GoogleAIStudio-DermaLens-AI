@@ -132,10 +132,9 @@ PUBLIC_BASE_URL = os.environ.get("PUBLIC_BASE_URL", "").rstrip("/")
 # first upload, so it cannot change once the app is published.
 ANDROID_PACKAGE_NAME = os.environ.get("ANDROID_PACKAGE_NAME", "com.aivicventures.dermalensai.app")
 # Google Cloud service-account JSON (inline or file path) with the Play Console "View financial data /
-# Manage orders and subscriptions" permission. Optional: leave empty to skip server-side verification.
+# Manage orders and subscriptions" permission. Required to sell credits: without it
+# POST /billing/credits/purchase answers 503. The rest of the server runs fine without it.
 PLAY_SERVICE_ACCOUNT_JSON = os.environ.get("PLAY_SERVICE_ACCOUNT_JSON", "")
-# Comma-separated Play offer ids that are free trials (e.g. "freetrial-7d"). Optional.
-PLAY_TRIAL_OFFER_IDS = {x.strip() for x in os.environ.get("PLAY_TRIAL_OFFER_IDS", "").split(",") if x.strip()}
 # How long the sha256(email)+date deletion record is kept (legal / fraud / billing disputes).
 DELETION_RECORD_RETENTION_DAYS = int(os.getenv("DELETION_RECORD_RETENTION_DAYS", "730"))
 
@@ -428,9 +427,10 @@ async def verify_password(password: str, password_hash: str) -> bool:
 def month_window(now: Optional[datetime] = None) -> tuple:
     """First instant of the current UTC calendar month, and of the next one.
 
-    The monthly allowance resets on the 1st rather than on each subscriber's own
-    renewal date, because the renewal date is only known when Play verification
-    is configured (PLAY_SERVICE_ACCOUNT_JSON), which is optional.
+    ANALYSES_PER_MONTH bounds usage nobody has paid for, so there is no purchase
+    whose anniversary could define the period: credit packs are one-off, and
+    analyses paid for with a credit are exempt from the cap. Everyone therefore
+    shares the same calendar month, reported to the app as `monthly_resets_at`.
     """
     now = now or datetime.now(timezone.utc)
     start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)

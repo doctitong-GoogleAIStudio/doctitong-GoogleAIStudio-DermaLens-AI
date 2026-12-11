@@ -564,6 +564,5 @@ Full annotated list: [`backend/.env.example`](../backend/.env.example).
 | `RESEND_API_KEY` | Resend provider. |
 | `ANDROID_PACKAGE_NAME` | Must equal `android.package` in `frontend/app.json` (`com.aivicventures.dermalensai.app`). |
 | `PLAY_SERVICE_ACCOUNT_JSON` | Inline JSON or a file path. Blank skips verification. |
-| `PLAY_TRIAL_OFFER_IDS` | Comma-separated free-trial offer ids. |
 | `ACTIVATION_SECRET` | Must match the app and the offline key generator. |
 | `DELETION_RECORD_RETENTION_DAYS` | `730`. TTL on `sha256(email)` deletion records. |

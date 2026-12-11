@@ -46,7 +46,6 @@ SUPPORT_EMAIL=support@yourdomain          # printed on both public pages
 PUBLIC_BASE_URL=https://api.yourdomain    # only for the deletion URL shown in the policy text
 ANDROID_PACKAGE_NAME=com.aivicventures.dermalensai.app
 PLAY_SERVICE_ACCOUNT_JSON=<inline JSON or path>   # required to verify credit purchases server-side
-PLAY_TRIAL_OFFER_IDS=                      # legacy, unused: credit packs have no trial offers
 DELETION_RECORD_RETENTION_DAYS=730
 ```
 
