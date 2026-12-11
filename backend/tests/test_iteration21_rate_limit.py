@@ -18,7 +18,7 @@ import uuid
 import base64
 import requests
 import pytest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pymongo import MongoClient
 from bson import ObjectId
 
@@ -28,8 +28,9 @@ BASE_URL = os.environ["EXPO_PUBLIC_BACKEND_URL"].rstrip("/")
 MONGO_URL = os.environ.get("MONGO_URL", "mongodb://localhost:27017")
 DB_NAME = os.environ.get("DB_NAME", "test_database")
 
-# Must match the server's own reading of it (server.py: ANALYSES_PER_HOUR).
+# Must match the server's own reading of them (server.py).
 ANALYSES_PER_HOUR = int(os.getenv("ANALYSES_PER_HOUR", "10"))
+ANALYSES_PER_MONTH = int(os.getenv("ANALYSES_PER_MONTH", "30"))
 
 
 @pytest.fixture(scope="module")
@@ -73,8 +74,8 @@ def user_b():
     return {"token": token, "id": uid, "email": email}
 
 
-def _seed_logs(db, user_id: str, n: int):
-    now = datetime.now(timezone.utc)
+def _seed_logs(db, user_id: str, n: int, created_at=None):
+    now = created_at or datetime.now(timezone.utc)
     docs = [
         {
             "principal_kind": "user",
@@ -169,3 +170,47 @@ class TestRateLimit:
         keys = [tuple(v["key"]) for v in idx.values()]
         assert (("user_id", 1), ("created_at", -1)) in keys, keys
         assert (("activation_device_id", 1), ("created_at", -1)) in keys, keys
+
+class TestMonthlyCap:
+    """The monthly ceiling, which is a different query from the hourly one.
+
+    Worth its own test because that query sits ahead of the paywall AND ahead of
+    the GEMINI_API_KEY check, so anything broken in it takes down every analysis
+    by a user without credits -- including the free one. A NameError lived there
+    undetected precisely because no test reached it: the environment that ran
+    the suite had ANALYSES_PER_MONTH=0, which skips the branch, and every test
+    that drives a successful analysis is skipped without an API key.
+    """
+
+    @pytest.mark.skipif(
+        ANALYSES_PER_MONTH <= 0,
+        reason="ANALYSES_PER_MONTH is 0, so the monthly ceiling is disabled here",
+    )
+    @pytest.mark.skipif(
+        ANALYSES_PER_MONTH > 5000,
+        reason=f"ANALYSES_PER_MONTH={ANALYSES_PER_MONTH} is too high to seed up to",
+    )
+    def test_hits_monthly_cap(self, db, user_a):
+        now = datetime.now(timezone.utc)
+        month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        if now - month_start < timedelta(hours=2):
+            pytest.skip("too close to the start of the month to seed outside the hourly window")
+
+        # Dated outside the last hour on purpose: the hourly gate is checked
+        # first, so recent rows would answer with the hourly message instead and
+        # the monthly query would never run.
+        stamp = now - timedelta(hours=2)
+        _clean_logs(db, user_a["id"])
+        _seed_logs(db, user_a["id"], ANALYSES_PER_MONTH, created_at=stamp)
+        try:
+            r = requests.post(
+                f"{BASE_URL}/api/analyze",
+                headers={"Authorization": f"Bearer {user_a['token']}"},
+                json={"images": [{"mimeType": "image/jpeg", "data": TINY_JPEG_B64}]},
+                timeout=30,
+            )
+            assert r.status_code == 429, f"Expected 429, got {r.status_code}: {r.text[:300]}"
+            detail = r.json().get("detail", "")
+            assert f"all {ANALYSES_PER_MONTH} analyses included this month" in detail, detail
+        finally:
+            _clean_logs(db, user_a["id"])

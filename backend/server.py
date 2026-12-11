@@ -953,7 +953,7 @@ async def analyze(data: AnalyzeIn, principal: Principal = Depends(analyze_princi
     if ANALYSES_PER_MONTH > 0 and mode != "credit":
         month_start, month_end = month_window()
         this_month = await db.analysis_logs.count_documents(
-            {field: principal.id, "status": 200, "created_at": {"$gte": month_start}}
+            {"user_id": principal.id, "status": 200, "created_at": {"$gte": month_start}}
         )
         if this_month >= ANALYSES_PER_MONTH:
             raise HTTPException(
