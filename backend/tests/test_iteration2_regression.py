@@ -5,6 +5,7 @@
 - GET  /api/activation-tool (HTML content + key parity for known device)
 """
 import os
+import sys
 import hmac
 import hashlib
 from pathlib import Path
@@ -74,9 +75,31 @@ def test_activation_tool_html_regression():
     assert ACTIVATION_SECRET in html
 
 
-def test_activation_tool_known_key_parity():
-    """Confirm the algorithm produces 96CD-C305-CAED-0551 for 1FE4-820B-D0DF."""
-    did = "1FE4-820B-D0DF"
-    d = hmac.new(ACTIVATION_SECRET.encode(), did.encode(), hashlib.sha256).hexdigest()[:16].upper()
-    key = "-".join(d[i:i + 4] for i in range(0, 16, 4))
-    assert key == "96CD-C305-CAED-0551", f"unexpected key: {key}"
+def test_activation_tool_key_derivation_parity():
+    """The documented algorithm must agree with the one the server accepts.
+
+    This used to assert a fixed key ("96CD-C305-CAED-0551" for device
+    1FE4-820B-D0DF). That constant is an HMAC under one deployment's
+    ACTIVATION_SECRET, so the test could only ever pass on that one server and
+    failed everywhere else -- and it published a valid (device id, key) pair for
+    that secret into the repository, which is the one thing an activation key is
+    supposed to be hard to obtain.
+
+    What is actually worth pinning is parity: the derivation written out here --
+    the same one the offline tool's HTML implements -- has to produce exactly
+    what server.make_activation_key() produces, whatever the secret is. An
+    end-to-end check that the server really honours such a key lives in
+    test_iteration9_device_activation.py.
+    """
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from server import make_activation_key
+
+    for did in ("1FE4-820B-D0DF", "AAAA-BBBB-CCCC", "TESTDEVICE-1234"):
+        d = hmac.new(ACTIVATION_SECRET.encode(), did.strip().upper().encode(),
+                     hashlib.sha256).hexdigest()[:16].upper()
+        key = "-".join(d[i:i + 4] for i in range(0, 16, 4))
+
+        assert key == make_activation_key(did), f"derivation diverged for {did}"
+        # Shape the app's input field and the offline tool both assume.
+        assert len(key) == 19 and key.count("-") == 3
+        assert all(c in "0123456789ABCDEF" for c in key.replace("-", ""))

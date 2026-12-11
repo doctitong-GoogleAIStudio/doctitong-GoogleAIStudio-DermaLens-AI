@@ -2,14 +2,19 @@
 import base64
 import hashlib
 import hmac
+import io
 import os
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
 import requests
+from PIL import Image
 from dotenv import load_dotenv
+
+from conftest import mark_email_verified, requires_gemini
 
 load_dotenv(Path(__file__).resolve().parents[2] / "frontend" / ".env")
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -21,13 +26,24 @@ ACTIVATION_SECRET = os.environ["ACTIVATION_SECRET"]
 SESSION = requests.Session()
 SESSION.headers.update({"Content-Type": "application/json"})
 
-# Real skin lesion image already downloaded in fixtures
-IMG_PATH = "/tmp/test_img.jpg"
+def _b64_image(size=(600, 600), color=(180, 100, 90)) -> str:
+    """A synthetic JPEG, generated in process.
+
+    This used to read "/tmp/test_img.jpg" -- a file downloaded by hand into the
+    original container and present nowhere else, so both analyze tests died of
+    FileNotFoundError. Nothing here inspects the picture's content: the backend
+    only validates mime type and decoded size, and a real analysis of a flat
+    colour field is expected to come back assessmentPossible:false anyway.
+    """
+    img = Image.new("RGB", size, color)
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=85)
+    return base64.b64encode(buf.getvalue()).decode()
 
 
-def _b64_image():
-    with open(IMG_PATH, "rb") as f:
-        return base64.b64encode(f.read()).decode()
+def _image(**kw) -> dict:
+    """One entry of AnalyzeIn.images: {mimeType, data}, not a bare base64 string."""
+    return {"mimeType": "image/jpeg", "data": _b64_image(**kw)}
 
 
 def _new_email():
@@ -59,6 +75,28 @@ class TestAuth:
         r = SESSION.post(f"{API}/auth/signup", json={
             "full_name": "TEST Dup", "email": signup_user["email"], "password": "secret123"})
         assert r.status_code == 409
+
+    def test_concurrent_duplicate_signup_is_409_not_500(self):
+        """The pre-check is racy; the unique index has to be what decides.
+
+        Both requests clear the "does this email exist" lookup before either
+        inserts -- the gap is a DNS lookup plus a password hash wide -- so one
+        insert violates users.email. Until that was caught, the loser got a 500,
+        which two taps on Sign up were enough to produce.
+        """
+        email = _new_email()
+        body = {"full_name": "TEST Race", "email": email, "password": "secret123"}
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            # Separate Sessions: one is not safe to share across threads.
+            codes = sorted(
+                f.result().status_code
+                for f in [pool.submit(requests.post, f"{API}/auth/signup", json=body, timeout=30)
+                          for _ in range(8)]
+            )
+
+        assert codes.count(201) == 1, f"expected exactly one account created, got {codes}"
+        assert set(codes[1:]) == {409}, f"losers must be 409, got {codes}"
 
     def test_signup_invalid_email(self):
         r = SESSION.post(f"{API}/auth/signup", json={"full_name": "X", "email": "not-an-email", "password": "secret123"})
@@ -96,11 +134,15 @@ class TestAuth:
 # -------- Analyze --------
 class TestAnalyze:
     def test_analyze_no_auth(self):
-        r = SESSION.post(f"{API}/analyze", json={"images": [_b64_image()]})
+        r = SESSION.post(f"{API}/analyze", json={"images": [_image()]})
         assert r.status_code == 401
 
+    @requires_gemini
     def test_analyze_ok(self, signup_user):
-        payload = {"images": [_b64_image()]}
+        # A fresh account is unconfirmed, and with REQUIRE_EMAIL_VERIFICATION on
+        # the gate answers 403 before any analysis happens.
+        mark_email_verified(signup_user["email"])
+        payload = {"images": [_image()]}
         r = SESSION.post(f"{API}/analyze", json=payload,
                          headers={"Authorization": f"Bearer {signup_user['token']}"}, timeout=120)
         assert r.status_code == 200, f"{r.status_code} {r.text[:400]}"

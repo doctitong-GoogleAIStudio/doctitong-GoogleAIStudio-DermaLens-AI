@@ -17,6 +17,7 @@ Tests (run against the live preview backend, like the other iteration suites):
 import hashlib
 import os
 import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -146,7 +147,11 @@ class TestInAppDeletion:
 
 class TestWebPageDeletion:
     def test_unknown_email_404(self):
-        r = requests.post(f"{API}/account-deletion", json={"email": "nobody_test_del@example.com", "password": "x"})
+        # A fresh address each run. /account-deletion throttles failed attempts
+        # per address (8 per 15 minutes), and this one counts as failed, so a
+        # fixed address turned into a 429 after the eighth run of the suite.
+        unknown = f"nobody_test_del_{uuid.uuid4().hex[:12]}@example.com"
+        r = requests.post(f"{API}/account-deletion", json={"email": unknown, "password": "x"})
         assert r.status_code == 404
 
     def test_wrong_password_401(self):
@@ -167,11 +172,12 @@ class TestWebPageDeletion:
         email, _, _ = _signup("req")
         r = requests.post(f"{API}/account-deletion/request", json={"email": email, "note": "lost my phone"})
         assert r.status_code == 202 and r.json()["status"] == "received"
-        r2 = requests.post(f"{API}/account-deletion/request", json={"email": "ghost_test_del@example.com"})
+        ghost = f"ghost_test_del_{uuid.uuid4().hex[:12]}@example.com"
+        r2 = requests.post(f"{API}/account-deletion/request", json={"email": ghost})
         assert r2.status_code == 202
         row = db.account_deletion_requests.find_one({"email": email})
         assert row and row["account_exists"] is True and row["status"] == "open"
-        db.account_deletion_requests.delete_many({"email": {"$in": [email, "ghost_test_del@example.com"]}})
+        db.account_deletion_requests.delete_many({"email": {"$in": [email, ghost]}})
 
 
 class TestPublicPages:

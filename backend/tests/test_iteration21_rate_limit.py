@@ -1,14 +1,20 @@
-"""Iteration 21 – Rate limit on /api/analyze (10 successful analyses per hour).
+"""Iteration 21 – Rate limit on /api/analyze (ANALYSES_PER_HOUR per hour).
+
+The cap is configurable and these tests take it from the environment rather than
+assuming the default of 10: a server raised to 1000 for development would never
+reach a hard-coded 10, and the request would fall through the gate into a real
+(or failed) analysis instead.
 
 Tests:
-1. After seeding 10 status=200 rows in analysis_logs for user A within the last hour,
-   POST /api/analyze -> 429 with the exact detail string.
+1. After seeding the cap in status=200 rows in analysis_logs for user A within
+   the last hour, POST /api/analyze -> 429 with the exact detail string.
 2. Deleting the rows re-opens the gate for user A (proof-of-open: a 422 validation
    error from an intentionally empty body is enough – do NOT burn a real Gemini call).
 3. Isolation: rows for user A must not affect user B.
 """
 import os
 import time
+import uuid
 import base64
 import requests
 import pytest
@@ -16,27 +22,32 @@ from datetime import datetime, timezone
 from pymongo import MongoClient
 from bson import ObjectId
 
+from conftest import mark_email_verified, mongo_settings
+
 BASE_URL = os.environ["EXPO_PUBLIC_BACKEND_URL"].rstrip("/")
 MONGO_URL = os.environ.get("MONGO_URL", "mongodb://localhost:27017")
 DB_NAME = os.environ.get("DB_NAME", "test_database")
 
+# Must match the server's own reading of it (server.py: ANALYSES_PER_HOUR).
+ANALYSES_PER_HOUR = int(os.getenv("ANALYSES_PER_HOUR", "10"))
+
 
 @pytest.fixture(scope="module")
 def db():
-    # backend .env is the source of truth
-    from pathlib import Path
-    for line in Path("/app/backend/.env").read_text().splitlines():
-        if line.startswith("MONGO_URL="):
-            mongo_url = line.split("=", 1)[1].strip().strip('"')
-        elif line.startswith("DB_NAME="):
-            db_name = line.split("=", 1)[1].strip().strip('"')
+    # backend/.env is the source of truth, loaded once in conftest. This used to
+    # read "/app/backend/.env" by absolute path, which exists only in the
+    # original container -- everywhere else it raised FileNotFoundError here and
+    # errored out every test in the class.
+    mongo_url, db_name = mongo_settings()
     client = MongoClient(mongo_url)
     yield client[db_name]
     client.close()
 
 
 def _signup(email_suffix: str):
-    email = f"TEST_rl_{email_suffix}_{int(time.time())}@example.com"
+    # uuid4, not a timestamp: xdist workers starting in the same second would
+    # otherwise pick the same address and the loser would hit the unique index.
+    email = f"TEST_rl_{email_suffix}_{uuid.uuid4().hex[:12]}@example.com"
     r = requests.post(
         f"{BASE_URL}/api/auth/signup",
         json={"full_name": "TEST Rate Limit", "email": email, "password": "secret123"},
@@ -44,6 +55,9 @@ def _signup(email_suffix: str):
     )
     assert r.status_code == 201, r.text
     data = r.json()
+    # The /api/analyze verification gate sits in front of the rate limiter, so an
+    # unconfirmed account gets 403 and never reaches the 429 this suite is about.
+    mark_email_verified(email)
     return data["access_token"], data["user"]["id"], email
 
 
@@ -100,9 +114,13 @@ class TestRateLimit:
         assert user_a["id"]
         assert user_a["token"]
 
-    def test_hits_limit_after_10_logs(self, db, user_a):
+    @pytest.mark.skipif(
+        ANALYSES_PER_HOUR > 5000,
+        reason=f"ANALYSES_PER_HOUR={ANALYSES_PER_HOUR} is too high to seed up to",
+    )
+    def test_hits_limit_at_configured_cap(self, db, user_a):
         _clean_logs(db, user_a["id"])
-        _seed_logs(db, user_a["id"], 10)
+        _seed_logs(db, user_a["id"], ANALYSES_PER_HOUR)
         r = requests.post(
             f"{BASE_URL}/api/analyze",
             headers={"Authorization": f"Bearer {user_a['token']}"},
@@ -111,7 +129,11 @@ class TestRateLimit:
         )
         assert r.status_code == 429, f"Expected 429, got {r.status_code}: {r.text}"
         detail = r.json().get("detail", "")
-        assert detail == "You have reached the limit of 10 analyses per hour. Please try again later.", detail
+        assert detail == (
+            f"You have reached the limit of {ANALYSES_PER_HOUR} analyses per hour. "
+            "Please try again later."
+        ), detail
+        _clean_logs(db, user_a["id"])
 
     def test_gate_reopens_after_cleanup(self, db, user_a):
         _clean_logs(db, user_a["id"])
@@ -129,7 +151,7 @@ class TestRateLimit:
         # Re-seed A to the cap
         _clean_logs(db, user_a["id"])
         _clean_logs(db, user_b["id"])
-        _seed_logs(db, user_a["id"], 10)
+        _seed_logs(db, user_a["id"], ANALYSES_PER_HOUR)
         # user B should NOT be rate-limited
         r = requests.post(
             f"{BASE_URL}/api/analyze",

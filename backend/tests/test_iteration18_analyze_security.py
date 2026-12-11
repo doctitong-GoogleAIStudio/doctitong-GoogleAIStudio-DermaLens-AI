@@ -10,7 +10,7 @@ Covers:
 import base64
 import io
 import os
-import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -19,22 +19,19 @@ from PIL import Image
 from motor.motor_asyncio import AsyncIOMotorClient
 from dotenv import load_dotenv
 
+from conftest import mark_email_verified, requires_gemini
+
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 load_dotenv(BACKEND_DIR / ".env")
 
-BASE_URL = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "").rstrip("/")
-if not BASE_URL:
-    # Fallback: read from frontend/.env
-    with open("/app/frontend/.env") as f:
-        for line in f:
-            if line.startswith("EXPO_PUBLIC_BACKEND_URL="):
-                BASE_URL = line.split("=", 1)[1].strip().rstrip("/")
+# conftest loads frontend/.env and backend/.env before any suite is imported.
+# The old fallback here opened "/app/frontend/.env" by absolute path, which only
+# ever existed in the original container.
+BASE_URL = os.environ.get("EXPO_PUBLIC_BACKEND_URL", "http://localhost:8000").rstrip("/")
 
 MONGO_URL = os.environ["MONGO_URL"]
 DB_NAME = os.environ["DB_NAME"]
 
-TIMESTAMP = int(time.time())
-TEST_EMAIL = f"iter18-{TIMESTAMP}@example.com"
 TEST_PASSWORD = "secret123"
 TEST_NAME = "Iter18 Tester"
 
@@ -63,19 +60,33 @@ def _oversize_jpeg_b64() -> str:
 
 # ---------- fixtures ----------
 @pytest.fixture(scope="module")
-def signup_response():
+def account():
+    """A freshly created account, with the address minted per setup.
+
+    The address used to be a module-level constant. Under `--dist loadscope` a
+    worker can be handed two class groups out of this module, which runs the
+    module-scoped setup a second time in the same process -- and with a constant
+    address the second signup collided with the first, so the fixture errored
+    (409 today; a 500 before the signup race in server.py was fixed). Minting
+    the address here makes a repeat setup harmless.
+
+    Every test that needs the account now asks for this fixture. Three of them
+    used to rely on the signup having happened without requesting anything,
+    which only held because they sat in the same class as a test that did.
+    """
+    email = f"iter18-{uuid.uuid4().hex[:12]}@example.com"
     r = requests.post(
         f"{BASE_URL}/api/auth/signup",
-        json={"full_name": TEST_NAME, "email": TEST_EMAIL, "password": TEST_PASSWORD},
+        json={"full_name": TEST_NAME, "email": email, "password": TEST_PASSWORD},
         timeout=30,
     )
     assert r.status_code == 201, r.text
-    return r
+    return {"email": email, "response": r, "body": r.json()}
 
 
 @pytest.fixture(scope="module")
-def token(signup_response):
-    return signup_response.json()["access_token"]
+def token(account):
+    return account["body"]["access_token"]
 
 
 @pytest.fixture(scope="module")
@@ -85,42 +96,43 @@ def auth_headers(token):
 
 # ---------- Auth regression ----------
 class TestAuth:
-    def test_signup_returns_token_and_user(self, signup_response):
-        body = signup_response.json()
+    def test_signup_returns_token_and_user(self, account):
+        body = account["body"]
+        assert account["response"].status_code == 201
         assert "access_token" in body and body["access_token"]
         assert body["token_type"] == "bearer"
-        assert body["user"]["email"] == TEST_EMAIL
+        assert body["user"]["email"] == account["email"]
         assert body["user"]["full_name"] == TEST_NAME
         assert "id" in body["user"]
 
-    def test_signup_duplicate_returns_409(self):
+    def test_signup_duplicate_returns_409(self, account):
         r = requests.post(
             f"{BASE_URL}/api/auth/signup",
-            json={"full_name": TEST_NAME, "email": TEST_EMAIL, "password": TEST_PASSWORD},
+            json={"full_name": TEST_NAME, "email": account["email"], "password": TEST_PASSWORD},
             timeout=30,
         )
         assert r.status_code == 409, r.text
 
-    def test_login_success(self):
+    def test_login_success(self, account):
         r = requests.post(
             f"{BASE_URL}/api/auth/login",
-            json={"email": TEST_EMAIL, "password": TEST_PASSWORD}, timeout=30,
+            json={"email": account["email"], "password": TEST_PASSWORD}, timeout=30,
         )
         assert r.status_code == 200, r.text
         assert "access_token" in r.json()
 
-    def test_login_wrong_password(self):
+    def test_login_wrong_password(self, account):
         r = requests.post(
             f"{BASE_URL}/api/auth/login",
-            json={"email": TEST_EMAIL, "password": "wrongpass"}, timeout=30,
+            json={"email": account["email"], "password": "wrongpass"}, timeout=30,
         )
         assert r.status_code == 401
 
-    def test_me_returns_user(self, auth_headers):
+    def test_me_returns_user(self, account, auth_headers):
         r = requests.get(f"{BASE_URL}/api/auth/me", headers=auth_headers, timeout=30)
         assert r.status_code == 200, r.text
         body = r.json()
-        assert body["email"] == TEST_EMAIL
+        assert body["email"] == account["email"]
 
 
 # ---------- /api/analyze auth ----------
@@ -197,8 +209,13 @@ class TestAnalyzeValidation:
 
 
 # ---------- /api/analyze success + logging ----------
+@requires_gemini
 class TestAnalyzeSuccess:
-    """Runs ONE real Gemini analysis (cost-aware) and checks response + logging."""
+    """Runs ONE real Gemini analysis (cost-aware) and checks response + logging.
+
+    Skipped unless the backend holds a GEMINI_API_KEY: without one /api/analyze
+    answers 500, so there is nothing here that could pass.
+    """
 
     REQUIRED_KEYS = {"imageQuality", "assessmentPossible", "moreInfoNeeded",
                      "mostLikelyDiagnosis", "differentialDiagnoses", "redFlags",
@@ -219,8 +236,16 @@ class TestAnalyzeSuccess:
         finally:
             c.close()
 
-    def test_valid_jwt_returns_200_with_all_keys_and_logs(self, auth_headers):
+    def test_valid_jwt_returns_200_with_all_keys_and_logs(self, account, auth_headers):
         from datetime import datetime, timezone
+
+        # This suite predates email verification: it signs up a fresh account,
+        # which is unconfirmed, and with REQUIRE_EMAIL_VERIFICATION on the gate
+        # answers 403 (X-Error-Code: email_not_verified) before any analysis
+        # runs. Confirm the address first -- the gate itself is covered by
+        # test_iteration23_email_verification.py, not here.
+        mark_email_verified(account["email"])
+
         started = datetime.now(timezone.utc)
 
         r = requests.post(

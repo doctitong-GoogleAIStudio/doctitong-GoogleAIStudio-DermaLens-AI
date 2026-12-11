@@ -489,12 +489,17 @@ async def analyze_principal(
 # ---------------------------------------------------------------------------
 # Auth routes
 # ---------------------------------------------------------------------------
+DUPLICATE_EMAIL_DETAIL = "An account with this email already exists."
+
+
 @api_router.post("/auth/signup", response_model=TokenOut, status_code=201)
 async def signup(data: SignupIn):
     email = normalized_email(str(data.email))
+    # Cheap pre-check so the usual case answers 409 without hashing a password
+    # or waiting on DNS. It is not the guard -- see the insert below.
     existing = await db.users.find_one({"email": email})
     if existing:
-        raise HTTPException(status_code=409, detail="An account with this email already exists.")
+        raise HTTPException(status_code=409, detail=DUPLICATE_EMAIL_DETAIL)
 
     # None means we could not determine it (DNS trouble); let the signup through
     # rather than turning a resolver outage into a total signup outage.
@@ -512,7 +517,15 @@ async def signup(data: SignupIn):
         # such field) are grandfathered in rather than locked out.
         "email_verified": False,
     }
-    result = await db.users.insert_one(user)
+    # The unique index on users.email is the real guard. Everything between the
+    # pre-check above and this insert awaits -- a DNS lookup and a deliberately
+    # slow password hash -- so two signups racing for one address both get past
+    # the pre-check, and the loser's insert violates the index. Unhandled, that
+    # surfaced as a 500: double-tapping "Sign up" was enough to produce one.
+    try:
+        result = await db.users.insert_one(user)
+    except DuplicateKeyError:
+        raise HTTPException(status_code=409, detail=DUPLICATE_EMAIL_DETAIL)
     user["_id"] = result.inserted_id
     pu = public_user(user)
     # Best effort: a mail failure must not cost the user their account. They can

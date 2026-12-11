@@ -11,18 +11,19 @@ import hmac
 import hashlib
 import uuid
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 import requests
 from pymongo import MongoClient
+
+from conftest import mongo_settings
 
 BASE_URL = os.environ["EXPO_PUBLIC_BACKEND_URL"].rstrip("/")
 ACTIVATION_SECRET = os.environ.get("ACTIVATION_SECRET", "").encode()
 if not ACTIVATION_SECRET:
     pytest.skip("ACTIVATION_SECRET is not set", allow_module_level=True)
 
-MONGO_URL = os.environ.get("MONGO_URL", "mongodb://localhost:27017")
-DB_NAME = os.environ.get("DB_NAME", "test_database")
 
 
 def compute_key(device_id: str) -> str:
@@ -48,15 +49,11 @@ def auth_headers(token):
 
 @pytest.fixture(scope="module")
 def mongo_db():
-    # Always load fresh from the backend .env to avoid shell-quoted values.
-    try:
-        from dotenv import dotenv_values
-        vals = dotenv_values("/app/backend/.env")
-        mongo_url = vals.get("MONGO_URL") or MONGO_URL
-        db_name = vals.get("DB_NAME") or DB_NAME
-    except Exception:
-        mongo_url = MONGO_URL
-        db_name = DB_NAME
+    # Resolved from backend/.env, which conftest loads once. This used to read
+    # "/app/backend/.env" by absolute path: outside the original container
+    # dotenv_values() simply returned {}, so it silently fell back to the
+    # module-level defaults and pointed at the wrong database.
+    mongo_url, db_name = mongo_settings()
     c = MongoClient(mongo_url)
     yield c[db_name]
     c.close()
@@ -168,7 +165,7 @@ class TestRequestActivationNoKey:
     def test_email_html_has_no_key(self):
         """Code-path check: the _activation_email_html function must not embed the key."""
         import sys
-        sys.path.insert(0, "/app/backend")
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
         try:
             from server import _activation_email_html, make_activation_key
         except Exception as e:
