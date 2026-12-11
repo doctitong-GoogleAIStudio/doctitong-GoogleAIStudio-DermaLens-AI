@@ -5,6 +5,8 @@ const expoConfig = require('eslint-config-expo/flat');
 module.exports = defineConfig([
   expoConfig,
   {
-    ignores: ['dist/*'],
+    // Vendored upstream code (wildcard-match, ISC). Restyling it to our rules
+    // would only make the next version bump harder to diff.
+    ignores: ['dist/*', 'scripts/cmd-guard/vendor/*'],
   },
 ]);
