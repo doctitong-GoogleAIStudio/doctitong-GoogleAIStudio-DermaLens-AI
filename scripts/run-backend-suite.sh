@@ -29,7 +29,7 @@
 #   spaces in it, and the script stops with a clear message if the mount is
 #   empty rather than reporting an empty suite.
 #
-#     scripts/run-backend-suite.sh [--db NAME] [--keep] [-- PYTEST_ARGS...]
+#     scripts/run-backend-suite.sh [--db NAME] [--keep|--drop] [-- PYTEST_ARGS...]
 #
 #     --db NAME   database to use (default: <live db>_test)
 #     --keep      do not drop the test database afterwards
