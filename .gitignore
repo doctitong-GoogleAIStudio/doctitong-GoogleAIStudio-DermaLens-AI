@@ -86,6 +86,10 @@ android-sdk/
 # ...but the templates are documentation and must be committed.
 !.env.example
 !**/.env.example
+# Local compose overrides: they loosen the stack for development (publishing
+# Mongo to the host for the test suites), which must never reach production.
+docker-compose.override.yml
+docker-compose.override.yaml
 credentials.json
 *.key
 .credentials
