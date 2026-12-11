@@ -33,11 +33,13 @@
 #
 #     --db NAME   database to use (default: <live db>_test)
 #     --keep      do not drop the test database afterwards
+#     --drop      drop the test database and exit, running no tests
 #     --          everything after this is passed through to pytest
 #
 #   Examples:
 #     scripts/run-backend-suite.sh
 #     scripts/run-backend-suite.sh --keep -- -k deletion -x
+#     scripts/run-backend-suite.sh --drop          # clean up after a --keep
 #
 # WHAT IT DOES NOT DO
 #   It does not touch the live containers, the compose files, or the host's
@@ -48,12 +50,14 @@ set -euo pipefail
 SERVICE=backend
 TEST_DB=""
 KEEP=0
+DROP_ONLY=0
 PYTEST_ARGS=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --db)   TEST_DB="${2:?--db needs a name}"; shift 2 ;;
     --keep) KEEP=1; shift ;;
+    --drop) DROP_ONLY=1; shift ;;
     --)     shift; PYTEST_ARGS=("$@"); break ;;
     -h|--help) sed -n '2,42p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *)      echo "unknown argument: $1 (try --help)" >&2; exit 2 ;;
@@ -97,6 +101,10 @@ echo "live db    : $LIVE_DB  (not touched)"
 echo "test db    : $TEST_DB"
 echo
 
+if [ "$DROP_ONLY" = "1" ]; then
+  KEEP=0
+  RC=0
+else
 docker run --rm \
   --name "backend-suite-$$" \
   --network "$NETWORK" \
@@ -138,10 +146,12 @@ set -e
 kill $API 2>/dev/null || true
 exit $RC
 ' -- "${PYTEST_ARGS[@]+"${PYTEST_ARGS[@]}"}" && RC=0 || RC=$?
+fi
 
 if [ "$KEEP" = "1" ]; then
   echo
-  echo "kept '$TEST_DB' (--keep). Drop it with:  $0 --db $TEST_DB  (without --keep)"
+  echo "kept '$TEST_DB' (--keep). Drop it without re-running the suite:"
+  echo "  $0 --db $TEST_DB --drop"
 else
   echo
   echo "dropping '$TEST_DB'..."
