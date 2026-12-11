@@ -344,13 +344,13 @@ nothing to migrate, and nothing lost by switching hosts.
 
 ---
 
-## Google Play subscription verification
+## Google Play purchase verification
 
-Without this the backend cannot tell a subscriber from a free user: Google Play
-is only queryable with a purchase token, which only the app holds, so the server
-depends on the app reporting it to `POST /api/billing/subscription`. Until it is
-configured, `/api/analyze` is bounded only by `ANALYSES_PER_HOUR` and
-`ANALYSES_PER_MONTH`, which apply to everyone equally.
+Without this the backend cannot sell credits at all: Google Play is only
+queryable with a purchase token, which only the app holds, so the server depends
+on the app reporting it to `POST /api/billing/credits/purchase`. Until it is
+configured that endpoint answers **503**, and `/api/analyze` is bounded only by
+`ANALYSES_PER_HOUR` and `ANALYSES_PER_MONTH`, which apply to everyone equally.
 
 **1. Create a service account.** In the Google Cloud project linked to your Play
 Console, create a service account, then create a JSON key for it and download
@@ -378,16 +378,19 @@ docker compose up -d --build backend
 curl -s https://api.aivicventures.com/api/health
 ```
 
-**4. Check it works** by subscribing on a test account and watching the app call
-`/api/billing/subscription`. A configured server answers with the Play state; an
-unconfigured one answers `{"configured": false}`.
+**4. Check it works** by buying a credit pack on a licence-test account and
+watching the app call `/api/billing/credits/purchase`. A configured server
+verifies the token and answers with the new balance; an unconfigured one answers
+`503 Purchases are not configured on this server.` The call is idempotent, so a
+retried token is verified once and never double-credited.
 
 ### Turning on the free-tier gate
 
 `FREE_ANALYSES` is *reported* to the app but not enforced by the server, so a
 modified client can ignore it. `ENFORCE_PAYWALL=true` enforces it — but only
-turn it on once step 4 is confirmed, because an account the server has no
-subscription record for looks identical to a free user.
+turn it on once step 4 is confirmed, because an account whose purchases never
+reached the server looks identical to a free user, so paying customers would be
+locked out.
 
 While it is `false`, the backend logs a line for every request enforcement would
 have refused:

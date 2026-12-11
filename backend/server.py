@@ -1191,12 +1191,16 @@ async def _send_admin_email(subject: str, html: str) -> bool:
 async def _delete_user_account(user: dict, source: str) -> dict:
     """Hard-deletes the account and everything that identifies the person.
 
-    Deleted:        users, activation_requests, subscriptions (verification snapshots)
-    De-identified:  analysis_logs (user_id removed), activated_devices (name/email removed —
-                    the device activation itself keeps working, it was paid for)
+    Deleted:        users, activation_requests, email_verifications, credit_balances,
+                    subscriptions (legacy verification snapshots)
+    De-identified:  analysis_logs (user_id removed), credit_purchases (user_id removed, token
+                    kept — see below), activated_devices (name/email removed — the device
+                    activation itself keeps working, it was paid for)
     Retained:       one account_deletions record = sha256(email) + timestamp, auto-expired by a
                     TTL index after DELETION_RECORD_RETENTION_DAYS (legal / fraud / billing disputes).
     Photos, scans, notes and reports never reach this server — the app removes them locally.
+
+    Unused credits are forfeited, which is what the app's delete dialog promises.
     """
     user_id = str(user["_id"])
     email = user["email"]
@@ -1205,6 +1209,17 @@ async def _delete_user_account(user: dict, source: str) -> dict:
     await db.activation_requests.delete_many({"user_id": user_id})
     # Legacy: rows from the subscription model this app no longer uses.
     await db.subscriptions.delete_many({"user_id": user_id})
+    # A pending verification token must not outlive the account it would verify.
+    await db.email_verifications.delete_many({"user_id": user_id})
+    # The balance goes with the account; the delete dialog warns the credits are lost.
+    await db.credit_balances.delete_many({"user_id": user_id})
+    # credit_purchases is de-identified, never deleted: its unique purchase_token is the
+    # only thing stopping one Play purchase from being credited twice, so dropping these
+    # rows would let a deleted-then-recreated account re-redeem every past purchase.
+    await db.credit_purchases.update_many(
+        {"user_id": user_id},
+        {"$set": {"user_id": None, "deleted_user": True}},
+    )
     await db.activated_devices.update_many(
         {"activated_by_email": email},
         {"$unset": {"activated_by_email": "", "activated_by_name": ""}, "$set": {"activator_deleted_at": now}},
@@ -1338,7 +1353,7 @@ async def privacy_policy_page():
     return HTMLResponse(content=render_privacy_policy_page(body, api_base=""))
 
 
-# --- Google Play subscription status (optional server-side verification) ---------------------
+# --- Google Play purchase verification (required to sell credits) ----------------------------
 
 _play_token_cache: dict = {"token": "", "expires": 0.0}
 
