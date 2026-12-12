@@ -209,8 +209,16 @@ export default function Capture() {
     await runAnalysis();
   };
 
+  // Set synchronously, before any await. `analyzing` is React state, so it only
+  // takes effect on the next render — and while the photos are being encoded for
+  // upload that render can be a noticeable moment away. A second tap inside that
+  // window used to start a second request, and the server charged a credit for
+  // each. The ref closes the window; the button is also disabled below.
+  const inFlight = useRef(false);
+
   const runAnalysis = async () => {
-    if (shots.length === 0) return;
+    if (shots.length === 0 || inFlight.current) return;
+    inFlight.current = true;
     setAnalyzing(true);
     setError(null);
     try {
@@ -258,6 +266,7 @@ export default function Capture() {
       // The photos are still here, so send the user somewhere they can fix it
       // rather than leaving them with an error they cannot act on. Refresh
       // first so the screen opens knowing the real state.
+      inFlight.current = false;
       if (e instanceof EmailNotVerifiedError) {
         setAnalyzing(false);
         void refreshVerification();
@@ -461,6 +470,7 @@ export default function Capture() {
           <Button
             label={existing ? "Re-analyze Now" : hCount > 0 || shots.length > 1 ? "Analyze Now" : "Skip & Analyze"}
             onPress={analyze}
+            disabled={analyzing}
             testID="analyze-btn"
           />
         ) : null}
