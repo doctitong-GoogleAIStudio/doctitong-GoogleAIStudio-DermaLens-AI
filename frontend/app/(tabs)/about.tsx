@@ -2,6 +2,7 @@ import { View, Text, ScrollView, Pressable, Linking } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import Constants from "expo-constants";
+import * as Application from "expo-application";
 import Ionicons from "@react-native-vector-icons/ionicons";
 
 import { describeCredits, useCredits } from "@/src/billing";
@@ -38,7 +39,13 @@ export default function About() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const appName = Constants.expoConfig?.name ?? "DermaLens AI";
-  const appVersion = Constants.expoConfig?.version ?? "";
+  // Read from the installed app itself, not from app.json. EAS assigns the build
+  // number (Android versionCode) when it builds, so app.json never knows it and
+  // expo-constants would report a stale value. On web these are null, so fall
+  // back to the configured version and show no build number.
+  const appVersion = Application.nativeApplicationVersion ?? Constants.expoConfig?.version ?? "";
+  const buildNumber = Application.nativeBuildVersion;
+  const versionLabel = buildNumber ? `${appVersion} (build ${buildNumber})` : appVersion;
   const router = useRouter();
   const { available: billingAvailable, credits, freeLeft } = useCredits();
   const policyUrl = privacyPolicyUrl();
@@ -135,7 +142,7 @@ export default function About() {
         <View style={styles.group}>
           <Row icon="person-outline" label="Developed by" value="aivicventures" />
           <View style={styles.divider} />
-          <Row icon="information-circle-outline" label="Version" value={appVersion} />
+          <Row icon="information-circle-outline" label="Version" value={versionLabel} testID="about-version" />
           {!!policyUrl && (
             <>
               <View style={styles.divider} />

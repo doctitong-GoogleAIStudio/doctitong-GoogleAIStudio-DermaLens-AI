@@ -21,7 +21,6 @@
         "backgroundColor": "#FFFFFF"
       },
       "package": "com.aivicventures.dermalensai.app",
-      "versionCode": 1,
       "permissions": [
         "android.permission.CAMERA"
       ],
