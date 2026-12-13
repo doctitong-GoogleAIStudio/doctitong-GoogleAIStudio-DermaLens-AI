@@ -216,6 +216,17 @@ export default function Capture() {
   // each. The ref closes the window; the button is also disabled below.
   const inFlight = useRef(false);
 
+  // An analysis keeps running if the user leaves this screen, and the server
+  // charges for it either way, so its result must still be saved. What must
+  // not happen is jumping to its result screen from wherever they went.
+  const mounted = useRef(true);
+  useEffect(
+    () => () => {
+      mounted.current = false;
+    },
+    [],
+  );
+
   const runAnalysis = async () => {
     if (shots.length === 0 || inFlight.current) return;
     inFlight.current = true;
@@ -260,6 +271,8 @@ export default function Capture() {
       else await addHistory.mutateAsync(item);
       await countAnalysis();
 
+      // Saved above either way; it shows up in their history.
+      if (!mounted.current) return;
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       router.replace({ pathname: "/result", params: { id } });
     } catch (e: any) {
